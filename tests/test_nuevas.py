@@ -770,7 +770,7 @@ class TestMicrofonoYLlamadaSaliente(unittest.TestCase):
         for nombre, valor in (("LLAMADA_ESPERA_SEG", 0), ("LLAMADA_ANUNCIAR", False), ("LLAMADA_ACEPTAR_POR_VISION", False),
                               ("LLAMADA_CONVERSAR", False), ("LLAMADA_CAMBIAR_MICROFONO", True),
                               ("MICROFONO_USUARIO", "JBL"), ("MICROFONO_LLAMADA", "CABLE Output"),
-                              ("LLAMADA_BOTON_LLAMAR_XY", None)):
+                              ("LLAMADA_BOTON_LLAMAR_XY", None), ("LLAMADA_BOTON_CONFIRMAR_XY", None)):
             p = mock.patch.object(config, nombre, valor, create=True)
             p.start()
             self.addCleanup(p.stop)
@@ -948,6 +948,46 @@ class TestMicrofonoYLlamadaSaliente(unittest.TestCase):
                 mock.patch.object(ui_llamadas, "en_hilo", side_effect=lambda fn, t: fn()):
             self.assertTrue(ui_llamadas.pulsar_boton_llamada())
         self.assertEqual(pulsados, ["voz"])
+
+    def test_confirma_el_cuadro_llamar_a(self):
+        class UI:
+            confirmado = False
+            def pulsar_boton_llamada(s): return True
+            def pulsar_confirmar_llamada(s): s.confirmado = True; return True
+            def buscar_llamada(s): return ACTIVA if s.confirmado else None
+            def colgar(s): pass
+        ui = UI()
+        with mock.patch.object(whatsapp_lector, "_al_frente", return_value=""), mock.patch.object(whatsapp_lector, "_abrir_chat", return_value=""):
+            ok, msg = llamadas._marcar_whatsapp("Mami", ui, lambda s: None)
+        self.assertTrue(ok)
+        self.assertTrue(ui.confirmado)
+
+    def test_confirma_el_cuadro_por_coordenadas(self):
+        class UI:
+            confirmado = False
+            def pulsar_boton_llamada(s): return True
+            def buscar_llamada(s): return ACTIVA if s.confirmado else None
+            def colgar(s): pass
+        ui = UI()
+
+        def clic(x, y, *a):
+            ui.confirmado = True
+            return f"Hice clic en ({x}, {y})."
+        with mock.patch.object(whatsapp_lector, "_al_frente", return_value=""), mock.patch.object(whatsapp_lector, "_abrir_chat", return_value=""), \
+                mock.patch.object(config, "LLAMADA_BOTON_CONFIRMAR_XY", (1120, 563), create=True), \
+                mock.patch.object(tools_pc, "clic", side_effect=clic) as c:
+            ok, _ = llamadas._marcar_whatsapp("Mami", ui, lambda s: None)
+        self.assertTrue(ok)
+        c.assert_called_once_with(1120, 563)
+
+    def test_no_confirma_si_la_llamada_ya_empezo(self):
+        class UI:
+            def pulsar_boton_llamada(s): return True
+            def pulsar_confirmar_llamada(s): raise AssertionError("no debe confirmar")
+            def buscar_llamada(s): return ACTIVA
+            def colgar(s): pass
+        with mock.patch.object(whatsapp_lector, "_al_frente", return_value=""), mock.patch.object(whatsapp_lector, "_abrir_chat", return_value=""):
+            self.assertTrue(llamadas._marcar_whatsapp("Mami", UI(), lambda s: None)[0])
 
     def test_posicion_del_boton_por_config_o_aprendida(self):
         ui = types.SimpleNamespace(ventana_principal=lambda: {"w": 1936, "h": 1048})

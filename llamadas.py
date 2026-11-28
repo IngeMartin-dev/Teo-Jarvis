@@ -746,9 +746,33 @@ def _esperar_llamada(ui, dormir, segundos: int):
     return None
 
 
+def _confirmar_llamada(ui, dormir):
+    """WhatsApp a veces pregunta «Llamar a X» (Cancelar / Llamada): pulsa «Llamada» por su nombre y, si no, por posición."""
+    import tools_pc
+    ok = False
+    f = getattr(ui, "pulsar_confirmar_llamada", None)
+    if f is not None:
+        try:
+            ok = bool(f())
+        except Exception as e:
+            registro.escribir(f"llamada saliente: confirmar por UI Automation falló: {type(e).__name__}: {e}")
+    if not ok and (xy := _cfg("LLAMADA_BOTON_CONFIRMAR_XY", None)):
+        r = tools_pc.clic(int(xy[0]), int(xy[1]))
+        registro.escribir(f"llamada saliente: clic de confirmación en {tuple(xy)}: {r[:100]}")
+        ok = r.startswith("Hice clic")
+    return _esperar_llamada(ui, dormir, 8) if ok else None
+
+
+def _tras_pulsar(ui, dormir):
+    """Después de pulsar el botón de llamada: espera la ventana de la llamada y, si no aparece, confirma el cuadro «Llamar a…»."""
+    info = _esperar_llamada(ui, dormir, 3)
+    return info or _confirmar_llamada(ui, dormir)
+
+
 def _marcar_whatsapp(contacto: str, ui, dormir):
-    """Abre el chat y pulsa el botón de llamada de voz: primero por su nombre (UI Automation) y, si no, mirando la pantalla.
-    Solo da la llamada por hecha cuando aparece su ventana. Devuelve (ok, mensaje)."""
+    """Abre el chat y pulsa el botón de llamada de voz: primero por su nombre (UI Automation), luego por su posición y por
+    último mirando la pantalla; si WhatsApp pide confirmar, pulsa «Llamada». Solo da la llamada por hecha cuando aparece su
+    ventana. Devuelve (ok, mensaje)."""
     import tools_pc, whatsapp_lector
     if (m := whatsapp_lector._al_frente()):
         return False, m
@@ -765,21 +789,21 @@ def _marcar_whatsapp(contacto: str, ui, dormir):
             registro.escribir(f"llamada saliente: UI Automation falló: {type(e).__name__}: {e}")
         registro.escribir(f"llamada saliente: botón de llamada por UI Automation: {ok_uia}")
         if ok_uia:
-            info = _esperar_llamada(ui, dormir, 8)
+            info = _tras_pulsar(ui, dormir)
     if info is None:
         xy = _posicion_boton_llamada(ui)
         if xy:
             r = tools_pc.clic(xy[0], xy[1])
             registro.escribir(f"llamada saliente: clic en la posición guardada del botón {xy}: {r[:120]}")
             if r.startswith("Hice clic"):
-                info = _esperar_llamada(ui, dormir, 8)
+                info = _tras_pulsar(ui, dormir)
     if info is None:
         r = tools_pc.clic_visual("el icono de teléfono (llamada de voz) arriba a la derecha del chat abierto de WhatsApp; "
                                  "NO el icono de cámara de videollamada")
         registro.escribir(f"llamada saliente: botón de llamada por visión: {r[:150]}")
         if not r.startswith("Hice clic"):
             return False, f"No pude pulsar el botón de llamada: {r}"
-        info = _esperar_llamada(ui, dormir, 10)
+        info = _tras_pulsar(ui, dormir)
     if info is None:
         return False, "Pulsé el botón de llamada, pero no veo que la llamada haya empezado."
     if info.get("video"):

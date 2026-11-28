@@ -315,6 +315,32 @@ def ventana_principal():
         return None
 
 
+def pulsar_confirmar_llamada() -> bool:
+    """WhatsApp pregunta «Llamar a X» con los botones «Cancelar» y «Llamada»: pulsa el verde «Llamada» del cuadro (no el de
+    la cabecera del chat, que se llama igual): es el que está en la misma fila que «Cancelar», a su derecha."""
+    def tarea():
+        ventanas = sorted(ventanas_whatsapp(), key=lambda v: v["w"] * v["h"], reverse=True)
+        if not ventanas:
+            return False
+        botones = _controles(ventanas[0]["hwnd"], "Button")
+        cancelar = next((e for n, e in botones if re.fullmatch(r"\s*(cancelar|cancel)\s*", n, re.I)), None)
+        if cancelar is None:
+            registro.escribir("confirmar llamada: no veo el cuadro «Llamar a…» (no hay botón Cancelar)")
+            return False
+        rc = cancelar.rectangle()
+        centro_y = (rc.top + rc.bottom) / 2
+        for n, e in botones:
+            if re.fullmatch(r"\s*(llamada|llamar|call)\s*", n, re.I):
+                r = e.rectangle()
+                if abs((r.top + r.bottom) / 2 - centro_y) < 40 and r.left >= rc.right - 5:
+                    _accionar(e)
+                    registro.escribir(f"pulsé «{n}» del cuadro de confirmación")
+                    return True
+        registro.escribir("confirmar llamada: vi «Cancelar» pero no el botón «Llamada» a su derecha")
+        return False
+    return bool(en_hilo(tarea, _timeout()))
+
+
 def pulsar_boton_llamada() -> bool:
     """Pulsa el botón de llamada de VOZ del chat abierto en la ventana principal de WhatsApp, buscándolo por su nombre
     (LLAMADA_BTN_LLAMAR). Nunca el de video."""
