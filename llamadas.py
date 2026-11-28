@@ -33,9 +33,14 @@ _RE_ACEPTAR = re.compile(r"\b(contesta(la|r)?|cont[eé]stala|responde(la)?|resp[
 _RE_PRUEBA_VOZ = re.compile(r"\b(prueba|probar|probemos|testea|test)\b.*\bvoz\b.*\b(llamada|cable)\b|"
                             r"\b(prueba|probar)\b.*\b(cable|audio)\b.*\bllamada\b", re.I)
 _RE_PRUEBA_OIDO = re.compile(r"\b(prueba|probar|probemos|testea|test)\b.*\b(o[ií]do|escucha|o[ií]r)\b.*\b(llamada)\b", re.I)
-_RE_LLAMAR = re.compile(r"^(?:por favor[ ,]+)?(?:(?:haz(?:me)?|hazle) una llamada(?: de whatsapp| por whatsapp)? a|"
-                        r"llama(?:r|le)?(?: por (?:whatsapp|wasap))? a|ll[aá]male a|ll[aá]mala a|marca(?:le)? a)\s+(.+?)"
-                        r"(?:\s+por (?:whatsapp|wasap))?[ ,.!?]*$", re.I)
+_RE_LLAMAR = re.compile(
+    r"^(?:por favor[ ,]+)?(?:(?:haz(?:me)?|hazle|quiero hacer|necesito hacer)?[ ,]*(?:una )?llamada"
+    r"(?: de (?:voz|whatsapp)| por (?:whatsapp|wasap))?(?: a)?|llama(?:r|le|la)?(?: por (?:whatsapp|wasap))?(?: a)?|"
+    r"ll[aá]male(?: a)?|ll[aá]mala(?: a)?|marca(?:le)?(?: a)?)\s+(.+?)(?:\s+por (?:whatsapp|wasap))?[ ,.!?]*$", re.I)
+# «llama» o «llamada» solas: el reconocimiento de voz corta la frase y el nombre llega después
+_RE_SOLO_LLAMAR = re.compile(r"^(?:por favor[ ,]+)?(?:(?:haz(?:me)?|hazle) una llamada|llama(?:r|le|la)?|ll[aá]male|ll[aá]mala|"
+                             r"(?:una )?llamada|marca(?:le)?)[ ,.!?]*$", re.I)
+_RE_NO_LLAMAR = re.compile(r"^(?:no|nada|cancela(?:r)?|olv[ií]dalo|d[ée]jalo|no llames)[ ,.!?]*$", re.I)
 _RE_DIAGNOSTICO = re.compile(r"\bdiagn[oó]stic\w*\b.*\bllamada\b|\bllamada\b.*\bdiagn[oó]stic\w*\b", re.I)
 _COLCHON_VOZ = 3.0   # segundos extra cuando el usuario avisa de la llamada (lo que tarda Jarvis en responder en voz alta)
 _PERDIDAS_MAX = 3    # lecturas seguidas sin ver la ventana antes de dar la llamada por terminada
@@ -62,6 +67,7 @@ class Gestor:
         self._ui = ui
         self._poner_mic = poner_microfono   # poner_microfono(parte) -> (ok, mensaje); None = no se toca el micrófono
         self._marcar = marcar               # marcar(contacto, ui, dormir) -> (ok, mensaje)
+        self._pide_contacto = 0.0           # hasta cuándo se espera el nombre tras un «llama» suelto
         self._mic_cable = False             # True mientras el micrófono predeterminado está en el cable por una llamada de Jarvis
         self._gracia = 0.0                  # tras marcar una llamada saliente, hasta cuándo se espera a que aparezca su ventana
         self._conversar = conversar   # conversar(info, hablar, activo, escribir, avisar) -> dict; None = sin conversación
@@ -575,12 +581,27 @@ class Gestor:
         except Exception:
             return False
 
+    @staticmethod
+    def _sin_repetidos(t: str) -> str:
+        """«mami, mami, mami» -> «mami» (cuando repites el nombre porque no te oyó)."""
+        return re.sub(r"\b([\wáéíóúñ]+)(?:[ ,.]+\1\b)+", r"\1", t, flags=re.I)
+
     def manejar_llamar(self, texto: str):
         """«Llama a hermana»: marca DIRECTO, sin pasar por el modelo (que a veces mandaba un mensaje en vez de llamar).
         Solo si es un contacto conocido, un número, o si dices «por WhatsApp»; si no, None y lo decide el modelo."""
         if not _permitido():
             return None
-        t = self._sin_wake(texto)
+        t = self._sin_repetidos(self._sin_wake(texto))
+        ahora = self.reloj()
+        if self._pide_contacto and ahora < self._pide_contacto:      # antes dijiste «llama»: ahora llega el nombre
+            self._pide_contacto = 0.0
+            if _RE_NO_LLAMAR.match(t):
+                return "Listo, no llamo a nadie."
+            if 0 < len(t.split()) <= 4 and not _RE_LLAMAR.match(t) and not _RE_SOLO_LLAMAR.match(t):
+                return self.llamar(t.strip(" ,.!¿?"))
+        if _RE_SOLO_LLAMAR.match(t):
+            self._pide_contacto = ahora + 20
+            return "¿A quién llamo?"
         m = _RE_LLAMAR.match(t)
         if not m:
             return None
@@ -668,32 +689,55 @@ def llamar_whatsapp(contacto: str) -> str:
     return obtener().llamar(contacto)
 
 
-def _marcar_whatsapp(contacto: str, ui, dormir):
-    """Abre el chat y pulsa el botón de llamada de voz (mirando la pantalla). Devuelve (ok, mensaje)."""
-    import tools_pc, whatsapp_lector
-    if (m := whatsapp_lector._al_frente()):
-        return False, m
-    if (m := whatsapp_lector._abrir_chat(contacto)):
-        return False, m
-    r = tools_pc.clic_visual("el icono de teléfono (llamada de voz) arriba a la derecha del chat abierto de WhatsApp; "
-                             "NO el icono de cámara de videollamada")
-    if not r.startswith("Hice clic"):
-        return False, f"No pude pulsar el botón de llamada: {r}"
-    for _ in range(10):
+def _esperar_llamada(ui, dormir, segundos: int):
+    """Info de la llamada en cuanto aparece su ventana, o None."""
+    for _ in range(segundos):
         dormir(1)
         try:
             info = ui.buscar_llamada()
         except Exception:
             info = None
         if info:
-            if info.get("video"):
-                try:
-                    ui.colgar()
-                except Exception:
-                    pass
-                return False, "Se abrió una videollamada por error; la colgué. Prueba otra vez."
-            return True, f"Llamando a {contacto} por WhatsApp. Habla tú: Jarvis no se mete en esta llamada."
-    return False, "Pulsé el botón de llamada, pero no veo que la llamada haya empezado."
+            return info
+    return None
+
+
+def _marcar_whatsapp(contacto: str, ui, dormir):
+    """Abre el chat y pulsa el botón de llamada de voz: primero por su nombre (UI Automation) y, si no, mirando la pantalla.
+    Solo da la llamada por hecha cuando aparece su ventana. Devuelve (ok, mensaje)."""
+    import tools_pc, whatsapp_lector
+    if (m := whatsapp_lector._al_frente()):
+        return False, m
+    if (m := whatsapp_lector._abrir_chat(contacto)):
+        return False, m
+    registro.escribir(f"llamada saliente: chat de {contacto!r} abierto")
+    info = None
+    pulsar = getattr(ui, "pulsar_boton_llamada", None)
+    if pulsar is not None:
+        try:
+            ok_uia = bool(pulsar())
+        except Exception as e:
+            ok_uia = False
+            registro.escribir(f"llamada saliente: UI Automation falló: {type(e).__name__}: {e}")
+        registro.escribir(f"llamada saliente: botón de llamada por UI Automation: {ok_uia}")
+        if ok_uia:
+            info = _esperar_llamada(ui, dormir, 8)
+    if info is None:
+        r = tools_pc.clic_visual("el icono de teléfono (llamada de voz) arriba a la derecha del chat abierto de WhatsApp; "
+                                 "NO el icono de cámara de videollamada")
+        registro.escribir(f"llamada saliente: botón de llamada por visión: {r[:150]}")
+        if not r.startswith("Hice clic"):
+            return False, f"No pude pulsar el botón de llamada: {r}"
+        info = _esperar_llamada(ui, dormir, 10)
+    if info is None:
+        return False, "Pulsé el botón de llamada, pero no veo que la llamada haya empezado."
+    if info.get("video"):
+        try:
+            ui.colgar()
+        except Exception:
+            pass
+        return False, "Se abrió una videollamada por error; la colgué. Prueba otra vez."
+    return True, f"Llamando a {contacto} por WhatsApp. Habla tú: Jarvis no se mete en esta llamada."
 
 
 def _hablar_en_llamada(texto: str):

@@ -874,6 +874,47 @@ class TestMicrofonoYLlamadaSaliente(unittest.TestCase):
                 self.assertEqual(g.manejar_llamar(frase), "Llamando", frase)
         self.assertEqual(marcadas, ["hermana"] * 4)
 
+    def test_llama_sin_la_a_y_con_nombre_repetido(self):
+        g, ui, reloj, reg = nuevo_gestor()
+        marcadas = []
+        g._marcar = lambda c, u, d: (marcadas.append(c) or (True, "Llamando"))
+        with mock.patch("contactos.resolver", return_value=("573001112222", None)):
+            for frase in ("llama mami", "llama mami mami mami", "llamada mami", "llamada a mami", "llámale mami", "haz una llamada mami"):
+                g._reset()
+                self.assertEqual(g.manejar_llamar(frase), "Llamando", frase)
+        self.assertEqual(marcadas, ["mami"] * 6)
+
+    def test_llama_suelto_y_el_nombre_llega_despues(self):
+        g, ui, reloj, reg = nuevo_gestor()
+        marcadas = []
+        g._marcar = lambda c, u, d: (marcadas.append(c) or (True, "Llamando"))
+        self.assertEqual(g.manejar_llamar("llama"), "¿A quién llamo?")
+        self.assertEqual(g.manejar_llamar("mami, mami, mami"), "Llamando")
+        self.assertEqual(marcadas, ["mami"])
+        g._reset()
+        g.manejar_llamar("llamada")
+        reloj.avanzar(60)                                                 # tardó demasiado: ya no espera el nombre
+        self.assertIsNone(g.manejar_llamar("mami"))
+        g.manejar_llamar("llama")
+        self.assertEqual(g.manejar_llamar("nada"), "Listo, no llamo a nadie.")
+
+    def test_marcar_usa_ui_automation_y_cae_a_la_vision(self):
+        class UI:
+            def __init__(s, pulsa, aparece): s.pulsa, s.aparece, s.n = pulsa, aparece, 0
+            def pulsar_boton_llamada(s): return s.pulsa
+            def buscar_llamada(s): return ACTIVA if s.aparece else None
+            def colgar(s): pass
+        con = (mock.patch.object(whatsapp_lector, "_al_frente", return_value=""), mock.patch.object(whatsapp_lector, "_abrir_chat", return_value=""))
+        with con[0], con[1], mock.patch.object(tools_pc, "clic_visual", side_effect=AssertionError("no debe usar visión")):
+            self.assertTrue(llamadas._marcar_whatsapp("Mami", UI(True, True), lambda s: None)[0])
+        with con[0], con[1], mock.patch.object(tools_pc, "clic_visual", return_value="Hice clic en el teléfono") as v:
+            self.assertTrue(llamadas._marcar_whatsapp("Mami", UI(False, True), lambda s: None)[0])
+            v.assert_called_once()
+        with con[0], con[1], mock.patch.object(tools_pc, "clic_visual", return_value="Hice clic en el teléfono"):
+            ok, msg = llamadas._marcar_whatsapp("Mami", UI(False, False), lambda s: None)
+            self.assertFalse(ok)                                          # hizo clic pero la llamada no empezó: NO dice que llamó
+            self.assertIn("no veo que la llamada haya empezado", msg)
+
     def test_llama_a_algo_que_no_es_contacto_lo_deja_al_modelo(self):
         g, ui, reloj, reg = nuevo_gestor()
         g._marcar = lambda c, u, d: (_ for _ in ()).throw(AssertionError("no debe llamar"))

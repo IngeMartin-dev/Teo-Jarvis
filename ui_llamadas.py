@@ -306,6 +306,27 @@ def colgar() -> bool:
     return _pulsar("LLAMADA_BTN_COLGAR", "colgar")
 
 
+def pulsar_boton_llamada() -> bool:
+    """Pulsa el botón de llamada de VOZ del chat abierto en la ventana principal de WhatsApp, buscándolo por su nombre
+    (LLAMADA_BTN_LLAMAR). Nunca el de video."""
+    rx = re.compile(getattr(config, "LLAMADA_BTN_LLAMAR", r"voice call|audio call|llamada de voz|llamada de audio|\bllamar\b"), re.I)
+    otros = re.compile(r"video|end|decline|accept|colgar|rechazar|aceptar|finalizar", re.I)
+
+    def tarea():
+        ventanas = sorted(ventanas_whatsapp(), key=lambda v: v["w"] * v["h"], reverse=True)
+        if not ventanas:
+            return False
+        hwnd = ventanas[0]["hwnd"]
+        for tipo in ("Button", "Hyperlink", "Custom"):
+            for nombre, e in _controles(hwnd, tipo):
+                if rx.search(nombre) and not otros.search(nombre):
+                    _accionar(e)
+                    registro.escribir(f"pulsé el botón de llamada ({nombre!r})")
+                    return True
+        return False
+    return bool(en_hilo(tarea, _timeout()))
+
+
 # ---------------- Diagnóstico ----------------
 _SHELL = {"shellexperiencehost.exe", "applicationframehost.exe", "startmenuexperiencehost.exe", "searchhost.exe"}
 
