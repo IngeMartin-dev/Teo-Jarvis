@@ -128,7 +128,7 @@ LLAMADA_UMBRAL_VOZ = 0.01             # volumen mínimo para considerar que algu
 LLAMADA_RESUMEN_CELULAR = True        # al terminar, manda al celular un resumen de la llamada
 # Posición en pantalla del botón de llamada de voz de WhatsApp (x, y), si no se halla por su nombre. Se puede aprender diciendo
 # «Jarvis, aprende el botón de llamada» (con el mouse encima), o fijar aquí: LLAMADA_BOTON_LLAMAR_XY = (1771, 71)
-LLAMADA_BOTON_LLAMAR_XY = None
+LLAMADA_BOTON_LLAMAR_XY = (1771, 71)   # respaldo si no se halla el botón por su nombre; pon None para desactivarlo
 LLAMADA_BTN_RECHAZAR = r"\b(rechazar|decline|reject)\b"
 LLAMADA_BTN_COLGAR = r"\b(finalizar|terminar|colgar|end call|hang up|leave call|salir de la llamada)\b"
 

@@ -769,7 +769,8 @@ class TestMicrofonoYLlamadaSaliente(unittest.TestCase):
     def setUp(self):
         for nombre, valor in (("LLAMADA_ESPERA_SEG", 0), ("LLAMADA_ANUNCIAR", False), ("LLAMADA_ACEPTAR_POR_VISION", False),
                               ("LLAMADA_CONVERSAR", False), ("LLAMADA_CAMBIAR_MICROFONO", True),
-                              ("MICROFONO_USUARIO", "JBL"), ("MICROFONO_LLAMADA", "CABLE Output")):
+                              ("MICROFONO_USUARIO", "JBL"), ("MICROFONO_LLAMADA", "CABLE Output"),
+                              ("LLAMADA_BOTON_LLAMAR_XY", None)):
             p = mock.patch.object(config, nombre, valor, create=True)
             p.start()
             self.addCleanup(p.stop)
