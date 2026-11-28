@@ -844,6 +844,7 @@ def iniciar(escribir=None) -> Gestor:
     g = obtener(escribir)
     if _cfg("LLAMADAS_VIGILAR", True) and _permitido():
         threading.Thread(target=g.ejecutar, daemon=True).start()
+        g._en_hilo(g._mic, "MICROFONO_USUARIO")   # al arrancar, tu micrófono real: así, si contestas tú, hablas con el JBL
     return g
 
 

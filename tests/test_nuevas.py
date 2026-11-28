@@ -808,6 +808,13 @@ class TestMicrofonoYLlamadaSaliente(unittest.TestCase):
             g.tick()
         self.assertTrue(esperar(lambda: cambios[-1] == "JBL"))        # llamada terminada: vuelve a tu micrófono
 
+    def test_al_arrancar_pone_tu_microfono(self):
+        cambios = []
+        with mock.patch.object(llamadas, "_gestor", None), mock.patch.object(llamadas, "_poner_microfono", lambda p: (cambios.append(p) or (True, p))), \
+                mock.patch.object(llamadas.Gestor, "ejecutar", lambda self: None):
+            llamadas.iniciar()
+            self.assertTrue(esperar(lambda: cambios == ["JBL"]))
+
     def test_si_contestas_tu_no_se_toca_el_microfono(self):
         cambios = []
         g, ui, reloj, reg = nuevo_gestor()
