@@ -723,10 +723,6 @@ class TestConversacionLlamada(unittest.TestCase):
 
 
 class TestWhatsappLector(unittest.TestCase):
-    def setUp(self):
-        whatsapp_lector._borrador.clear()
-        self.addCleanup(whatsapp_lector._borrador.clear)
-
     def _con_vision(self, respuesta):
         return mock.patch.object(whatsapp_lector, "_al_frente", return_value=""), \
             mock.patch.object(tools_pc, "_captura_principal", return_value="img"), \
@@ -762,41 +758,11 @@ class TestWhatsappLector(unittest.TestCase):
         with a, b, c:
             self.assertIn("No entendí", whatsapp_lector.leer_whatsapp())
 
-    def test_borrador_no_envia_hasta_confirmar(self):
-        with mock.patch.object(tools_pc, "enviar_whatsapp", return_value="Mensaje enviado a Mami.") as env:
-            r = whatsapp_lector.proponer_respuesta_whatsapp("Mami", "Sí, voy en un rato")
-            self.assertIn("NO lo envié", r)
-            env.assert_not_called()
-            self.assertTrue(whatsapp_lector.hay_borrador())
-            self.assertEqual(whatsapp_lector.enviar_respuesta_whatsapp(), "Mensaje enviado a Mami.")
-            env.assert_called_once_with("Mami", "Sí, voy en un rato")
-            self.assertFalse(whatsapp_lector.hay_borrador())
-            self.assertIn("No hay ninguna respuesta pendiente", whatsapp_lector.enviar_respuesta_whatsapp())
-
-    def test_borrador_vencido_no_se_envia(self):
-        whatsapp_lector.proponer_respuesta_whatsapp("Mami", "hola")
-        whatsapp_lector._borrador["ts"] -= 10_000
-        with mock.patch.object(tools_pc, "enviar_whatsapp", side_effect=AssertionError("no debe enviar")):
-            self.assertIn("venció", whatsapp_lector.enviar_respuesta_whatsapp())
-
-    def test_cancelar(self):
-        whatsapp_lector.proponer_respuesta_whatsapp("Mami", "hola")
-        self.assertIn("descarté", whatsapp_lector.cancelar_respuesta_whatsapp())
-        self.assertFalse(whatsapp_lector.hay_borrador())
-
-    def test_herramientas_visibles_solo_cuando_toca(self):
+    def test_solo_expone_leer_no_responder(self):
         n = {f["function"]["name"] for f in tools.seleccionar("qué mensajes tengo sin leer")}
         self.assertIn("leer_whatsapp", n)
-        self.assertNotIn("enviar_respuesta_whatsapp", n)
-        whatsapp_lector.proponer_respuesta_whatsapp("Mami", "hola")
-        n = {f["function"]["name"] for f in tools.seleccionar("sí")}
-        self.assertIn("enviar_respuesta_whatsapp", n)
-
-    def test_brain_exige_tu_si_para_enviar(self):
-        whatsapp_lector.proponer_respuesta_whatsapp("Mami", "hola")
-        llamada = {"message": {"content": "", "tool_calls": [{"function": {"name": "enviar_respuesta_whatsapp", "arguments": {}}}]}}
-        self.assertFalse(brain._confirmado("contéstale a Mami que voy"))   # una orden de contestar no es un «sí»
-        self.assertTrue(brain._confirmado("sí, envíalo"))
+        self.assertNotIn("proponer_respuesta_whatsapp", tools.REGISTRY)
+        self.assertNotIn("enviar_respuesta_whatsapp", tools.REGISTRY)
 
 
 class TestUIALimites(unittest.TestCase):
