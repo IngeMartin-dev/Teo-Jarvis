@@ -15,14 +15,14 @@ def ruta() -> Path:
     return Path(config.DATA_DIR) / "llamadas.log"
 
 
-def escribir(mensaje: str):
+def escribir(mensaje: str, largo: int = 600):
     try:
         with _lock:
             p = ruta()
             if p.exists() and p.stat().st_size > _MAX:
                 p.write_text(p.read_text(encoding="utf-8", errors="replace")[-_MAX // 2:], encoding="utf-8")
             with p.open("a", encoding="utf-8") as f:
-                f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + str(mensaje).replace("\n", " | ")[:600] + "\n")
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + str(mensaje).replace("\n", " | ")[:largo] + "\n")
     except Exception:
         pass   # el registro nunca debe romper a Jarvis
 

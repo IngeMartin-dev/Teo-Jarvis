@@ -915,6 +915,47 @@ class TestMicrofonoYLlamadaSaliente(unittest.TestCase):
             self.assertFalse(ok)                                          # hizo clic pero la llamada no empezó: NO dice que llamó
             self.assertIn("no veo que la llamada haya empezado", msg)
 
+    def test_marcar_usa_la_posicion_guardada_antes_que_la_vision(self):
+        class UI:
+            n = 0
+            def pulsar_boton_llamada(s): return False
+            def buscar_llamada(s): return ACTIVA if getattr(s, "clic", False) else None
+            def colgar(s): pass
+        ui = UI()
+
+        def clic(x, y, *a):
+            ui.clic = True
+            return f"Hice clic en ({x}, {y})."
+        with mock.patch.object(whatsapp_lector, "_al_frente", return_value=""), mock.patch.object(whatsapp_lector, "_abrir_chat", return_value=""), \
+                mock.patch.object(llamadas, "_posicion_boton_llamada", return_value=(1771, 71)), \
+                mock.patch.object(tools_pc, "clic", side_effect=clic) as c, \
+                mock.patch.object(tools_pc, "clic_visual", side_effect=AssertionError("no debe usar visión")):
+            self.assertTrue(llamadas._marcar_whatsapp("hermana", ui, lambda s: None)[0])
+            c.assert_called_once_with(1771, 71)
+
+    def test_posicion_del_boton_por_config_o_aprendida(self):
+        ui = types.SimpleNamespace(ventana_principal=lambda: {"w": 1936, "h": 1048})
+        with mock.patch.object(config, "LLAMADA_BOTON_LLAMAR_XY", (1771, 71), create=True):
+            self.assertEqual(llamadas._posicion_boton_llamada(ui), (1771, 71))
+        with mock.patch.object(config, "LLAMADA_BOTON_LLAMAR_XY", None, create=True):
+            llamadas._ruta_boton().write_text(json.dumps({"x": 1700, "y": 80, "w": 1936, "h": 1048}))
+            self.assertEqual(llamadas._posicion_boton_llamada(ui), (1700, 80))
+            chica = types.SimpleNamespace(ventana_principal=lambda: {"w": 900, "h": 700})
+            self.assertIsNone(llamadas._posicion_boton_llamada(chica))     # otra ventana: la posición ya no vale
+            llamadas._ruta_boton().unlink()
+            self.assertIsNone(llamadas._posicion_boton_llamada(ui))
+
+    def test_aprender_boton(self):
+        g, ui, reloj, reg = nuevo_gestor()
+        g.dormir = lambda s: None
+        ui.ventana_principal = lambda: {"w": 1936, "h": 1048}
+        pg = types.SimpleNamespace(position=lambda: (1771, 71))
+        with mock.patch.object(tools_pc, "_pg", return_value=pg):
+            self.assertIn("pon el mouse", g.manejar_llamar("jarvis aprende el botón de llamada"))
+            self.assertTrue(esperar(lambda: any("guardé" in t for _q, t in reg.chat)))
+        self.assertEqual(json.loads(llamadas._ruta_boton().read_text())["x"], 1771)
+        llamadas._ruta_boton().unlink()
+
     def test_llama_a_algo_que_no_es_contacto_lo_deja_al_modelo(self):
         g, ui, reloj, reg = nuevo_gestor()
         g._marcar = lambda c, u, d: (_ for _ in ()).throw(AssertionError("no debe llamar"))

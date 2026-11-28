@@ -306,6 +306,15 @@ def colgar() -> bool:
     return _pulsar("LLAMADA_BTN_COLGAR", "colgar")
 
 
+def ventana_principal():
+    """{hwnd, w, h, left, top} de la ventana más grande de WhatsApp (la principal), o None."""
+    try:
+        v = sorted(ventanas_whatsapp(), key=lambda v: v["w"] * v["h"], reverse=True)
+        return v[0] if v else None
+    except Exception:
+        return None
+
+
 def pulsar_boton_llamada() -> bool:
     """Pulsa el botón de llamada de VOZ del chat abierto en la ventana principal de WhatsApp, buscándolo por su nombre
     (LLAMADA_BTN_LLAMAR). Nunca el de video."""
@@ -325,8 +334,9 @@ def pulsar_boton_llamada() -> bool:
                     _accionar(e)
                     registro.escribir(f"pulsé el botón de llamada ({nombre!r})")
                     return True
+        nombres = list(dict.fromkeys(v.split(":", 1)[1] for v in vistos))
         registro.escribir(f"no hallé el botón de llamada en {ventanas[0]['titulo']!r} {ventanas[0]['w']}x{ventanas[0]['h']}; "
-                          f"controles vistos: {vistos[:40]}")
+                          f"controles vistos: {nombres}", largo=3000)
         return False
     return bool(en_hilo(tarea, _timeout()))
 

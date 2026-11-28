@@ -10,7 +10,7 @@ Las videollamadas nunca se contestan solas (para no encender tu cámara): solo t
 
 La lógica está separada de Windows (ui_llamadas.py) para poder probarla sin WhatsApp.
 """
-import re, sys, threading, time
+import json, re, sys, threading, time
 import config, notificaciones, registro
 
 # pywinauto/UI Automation works in STA. Set this before its lazy import in
@@ -40,6 +40,7 @@ _RE_LLAMAR = re.compile(
 # «llama» o «llamada» solas: el reconocimiento de voz corta la frase y el nombre llega después
 _RE_SOLO_LLAMAR = re.compile(r"^(?:por favor[ ,]+)?(?:(?:haz(?:me)?|hazle) una llamada|llama(?:r|le|la)?|ll[aá]male|ll[aá]mala|"
                              r"(?:una )?llamada|marca(?:le)?)[ ,.!?]*$", re.I)
+_RE_APRENDER_BOTON = re.compile(r"\b(aprende|aprender|calibra|calibrar|guarda|memoriza)\b.*\bbot[oó]n\b.*\bllam", re.I)
 _RE_NO_LLAMAR = re.compile(r"^(?:no|nada|cancela(?:r)?|olv[ií]dalo|d[ée]jalo|no llames)[ ,.!?]*$", re.I)
 _RE_DIAGNOSTICO = re.compile(r"\bdiagn[oó]stic\w*\b.*\bllamada\b|\bllamada\b.*\bdiagn[oó]stic\w*\b", re.I)
 _COLCHON_VOZ = 3.0   # segundos extra cuando el usuario avisa de la llamada (lo que tarda Jarvis en responder en voz alta)
@@ -586,12 +587,34 @@ class Gestor:
         """«mami, mami, mami» -> «mami» (cuando repites el nombre porque no te oyó)."""
         return re.sub(r"\b([\wáéíóúñ]+)(?:[ ,.]+\1\b)+", r"\1", t, flags=re.I)
 
+    def aprender_boton_llamada(self, segundos: int = 6) -> str:
+        """Guarda dónde está el botón de llamada de voz: pones el mouse encima y Jarvis lee la posición."""
+        def tarea():
+            try:
+                self.dormir(segundos)
+                import tools_pc
+                x, y = tools_pc._pg().position()
+                v = getattr(self.ui, "ventana_principal", lambda: None)() or {}
+                _ruta_boton().write_text(json.dumps({"x": int(x), "y": int(y), "w": v.get("w", 0), "h": v.get("h", 0)}),
+                                         encoding="utf-8")
+                registro.escribir(f"botón de llamada aprendido en ({x}, {y}); ventana {v.get('w')}x{v.get('h')}")
+                msg = f"Listo, guardé la posición del botón de llamada: {x}, {y}."
+            except Exception as e:
+                msg = f"No pude guardar la posición: {type(e).__name__}: {e}"
+            self._escribir("Jarvis", msg)
+            self._hablar(msg)
+        self._en_hilo(tarea)
+        return (f"Abre el chat, pon el mouse sobre el botón de llamada de voz y no lo muevas: en {segundos} segundos "
+                "guardo su posición.")
+
     def manejar_llamar(self, texto: str):
         """«Llama a hermana»: marca DIRECTO, sin pasar por el modelo (que a veces mandaba un mensaje en vez de llamar).
         Solo si es un contacto conocido, un número, o si dices «por WhatsApp»; si no, None y lo decide el modelo."""
         if not _permitido():
             return None
         t = self._sin_repetidos(self._sin_wake(texto))
+        if _RE_APRENDER_BOTON.search(t):
+            return self.aprender_boton_llamada()
         ahora = self.reloj()
         if self._pide_contacto and ahora < self._pide_contacto:      # antes dijiste «llama»: ahora llega el nombre
             self._pide_contacto = 0.0
@@ -689,6 +712,27 @@ def llamar_whatsapp(contacto: str) -> str:
     return obtener().llamar(contacto)
 
 
+def _ruta_boton() -> "Path":
+    from pathlib import Path
+    return Path(config.DATA_DIR) / "boton_llamada.json"
+
+
+def _posicion_boton_llamada(ui):
+    """(x, y) en pantalla del botón de llamada de voz, o None. Sale de config (LLAMADA_BOTON_LLAMAR_XY) o de lo que
+    aprendió con «aprende el botón de llamada» (solo vale si la ventana de WhatsApp tiene el mismo tamaño que entonces)."""
+    xy = _cfg("LLAMADA_BOTON_LLAMAR_XY", None)
+    if xy:
+        return int(xy[0]), int(xy[1])
+    try:
+        d = json.loads(_ruta_boton().read_text(encoding="utf-8"))
+        v = getattr(ui, "ventana_principal", lambda: None)()
+        if v and abs(v["w"] - d["w"]) <= 40 and abs(v["h"] - d["h"]) <= 40:
+            return int(d["x"]), int(d["y"])
+    except Exception:
+        pass
+    return None
+
+
 def _esperar_llamada(ui, dormir, segundos: int):
     """Info de la llamada en cuanto aparece su ventana, o None."""
     for _ in range(segundos):
@@ -722,6 +766,13 @@ def _marcar_whatsapp(contacto: str, ui, dormir):
         registro.escribir(f"llamada saliente: botón de llamada por UI Automation: {ok_uia}")
         if ok_uia:
             info = _esperar_llamada(ui, dormir, 8)
+    if info is None:
+        xy = _posicion_boton_llamada(ui)
+        if xy:
+            r = tools_pc.clic(xy[0], xy[1])
+            registro.escribir(f"llamada saliente: clic en la posición guardada del botón {xy}: {r[:120]}")
+            if r.startswith("Hice clic"):
+                info = _esperar_llamada(ui, dormir, 8)
     if info is None:
         r = tools_pc.clic_visual("el icono de teléfono (llamada de voz) arriba a la derecha del chat abierto de WhatsApp; "
                                  "NO el icono de cámara de videollamada")
