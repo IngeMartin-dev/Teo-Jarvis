@@ -3,7 +3,7 @@ import io, json, os, struct, sys, threading, time, types, unittest, wave
 from unittest import mock
 
 sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.dirname(__import__("os").path.abspath(__file__))))
-import brain, busqueda_web, captura_llamada, config, conversacion_llamada, energia, instalador, llamadas, notificaciones, registro, tools, tools_pc, ui_llamadas, vision, voice, whatsapp_lector  # noqa: E402
+import audio_dispositivos, brain, busqueda_web, captura_llamada, config, conversacion_llamada, energia, instalador, llamadas, notificaciones, registro, tools, tools_pc, ui_llamadas, vision, voice, whatsapp_lector  # noqa: E402
 
 
 def esperar(cond, t=3.0):
@@ -763,6 +763,110 @@ class TestWhatsappLector(unittest.TestCase):
         self.assertIn("leer_whatsapp", n)
         self.assertNotIn("proponer_respuesta_whatsapp", tools.REGISTRY)
         self.assertNotIn("enviar_respuesta_whatsapp", tools.REGISTRY)
+
+
+class TestMicrofonoYLlamadaSaliente(unittest.TestCase):
+    def setUp(self):
+        for nombre, valor in (("LLAMADA_ESPERA_SEG", 0), ("LLAMADA_ANUNCIAR", False), ("LLAMADA_ACEPTAR_POR_VISION", False),
+                              ("LLAMADA_CONVERSAR", False), ("LLAMADA_CAMBIAR_MICROFONO", True),
+                              ("MICROFONO_USUARIO", "JBL"), ("MICROFONO_LLAMADA", "CABLE Output")):
+            p = mock.patch.object(config, nombre, valor, create=True)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_elegir_microfono(self):
+        disp = [("a", "Micrófono (JBL Quantum 100)"), ("b", "CABLE Output (VB-Audio Virtual Cable)"), ("c", "Micrófono (Realtek)")]
+        self.assertEqual(audio_dispositivos.elegir(disp, "jbl"), ("a", "Micrófono (JBL Quantum 100)"))
+        self.assertEqual(audio_dispositivos.elegir(disp, "CABLE Output")[0], "b")
+        self.assertIsNone(audio_dispositivos.elegir(disp, "Blue Yeti"))
+        self.assertIsNone(audio_dispositivos.elegir(disp, ""))
+        self.assertIsNone(audio_dispositivos.elegir([("b", "CABLE Output")], "Output"))     # sin «cable» en lo buscado: no se toca el cable
+
+    def test_poner_microfono_con_dispositivos_falsos(self):
+        puestos = []
+        ok, msg = audio_dispositivos.poner_microfono("jbl", listar=lambda: [("id1", "JBL Mic")], fijar=puestos.append)
+        self.assertTrue(ok)
+        self.assertEqual(puestos, ["id1"])
+        ok, msg = audio_dispositivos.poner_microfono("zzz", listar=lambda: [("id1", "JBL Mic")], fijar=puestos.append)
+        self.assertFalse(ok)
+        self.assertIn("JBL Mic", msg)
+
+    def test_jarvis_contesta_con_cable_y_al_terminar_vuelve_al_jbl(self):
+        cambios = []
+        g, ui, reloj, reg = nuevo_gestor()
+        g._poner_mic = lambda parte: (cambios.append(parte) or (True, parte))
+        ui.info = ENTRANTE
+        g.tick()
+        g.tick()
+        self.assertTrue(esperar(lambda: g.estado == "jarvis"))
+        self.assertEqual(cambios[0], "CABLE Output")                   # antes de aceptar
+        self.assertEqual(ui.llamadas[0], "aceptar")
+        ui.info = None
+        for _ in range(6):
+            reloj.avanzar(1)
+            g.tick()
+        self.assertTrue(esperar(lambda: cambios[-1] == "JBL"))        # llamada terminada: vuelve a tu micrófono
+
+    def test_si_contestas_tu_no_se_toca_el_microfono(self):
+        cambios = []
+        g, ui, reloj, reg = nuevo_gestor()
+        g._poner_mic = lambda parte: (cambios.append(parte) or (True, parte))
+        ui.info = ENTRANTE
+        g.tick()
+        g.manejar_texto("jarvis contesta")
+        self.assertEqual(cambios, [])
+
+    def test_si_no_hay_cable_avisa_pero_contesta(self):
+        g, ui, reloj, reg = nuevo_gestor()
+        g._poner_mic = lambda parte: (False, "no encuentro el micrófono")
+        ui.info = ENTRANTE
+        g.tick()
+        g.tick()
+        self.assertTrue(esperar(lambda: g.estado == "jarvis"))
+        self.assertTrue(any("No pude cambiar el micrófono" in t for _q, t in reg.chat))
+
+    def test_llamar_marca_sin_contestar_ni_conversar(self):
+        cambios, marcadas = [], []
+        g, ui, reloj, reg = nuevo_gestor()
+        g._poner_mic = lambda parte: (cambios.append(parte) or (True, parte))
+        g._marcar = lambda contacto, ui_, dormir: (marcadas.append(contacto) or (True, "Llamando a Mami."))
+        self.assertEqual(g.llamar("Mami"), "Llamando a Mami.")
+        self.assertEqual(cambios, ["JBL"])                              # tu micrófono real, antes de marcar
+        self.assertEqual(marcadas, ["Mami"])
+        self.assertEqual(g.estado, "usuario")                           # Jarvis calla
+        ui.info = ACTIVA
+        reloj.avanzar(5)
+        g.tick()
+        self.assertEqual(ui.llamadas, [])                               # no aceptó ni colgó nada
+        self.assertEqual(reg.hablado, [])
+        self.assertEqual(g.llamar("Ana"), "Ya hay una llamada en curso.")
+
+    def test_llamar_que_falla_libera_el_estado(self):
+        g, ui, reloj, reg = nuevo_gestor()
+        g._marcar = lambda c, u, d: (False, "No pude abrir el chat")
+        self.assertEqual(g.llamar("X"), "No pude abrir el chat")
+        self.assertEqual(g.estado, "libre")
+
+    def test_llamar_espera_a_que_aparezca_la_ventana(self):
+        g, ui, reloj, reg = nuevo_gestor()
+        g._marcar = lambda c, u, d: (True, "Llamando")
+        g.llamar("Mami")
+        ui.info = None
+        for _ in range(5):                                              # aún no aparece la ventana: no se da por terminada
+            reloj.avanzar(1)
+            g.tick()
+        self.assertEqual(g.estado, "usuario")
+        ui.info = ACTIVA
+        g.tick()
+        ui.info = None
+        for _ in range(6):
+            reloj.avanzar(1)
+            g.tick()
+        self.assertEqual(g.estado, "libre")                             # colgaron: libre otra vez
+
+    def test_herramienta_llamar_visible(self):
+        n = {f["function"]["name"] for f in tools.seleccionar("llama a Mami")}
+        self.assertIn("llamar_whatsapp", n)
 
 
 class TestUIALimites(unittest.TestCase):

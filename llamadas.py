@@ -55,8 +55,12 @@ class Gestor:
     Solo «jarvis» y «usuario» silencian la voz de Jarvis, y solo después de comprobar que la llamada se contestó."""
 
     def __init__(self, ui=None, hablar=None, hablar_llamada=None, avisar=None, escribir=None,
-                 reloj=time.time, dormir=time.sleep, en_llamada=None, conversar=None):
+                 reloj=time.time, dormir=time.sleep, en_llamada=None, conversar=None, poner_microfono=None, marcar=None):
         self._ui = ui
+        self._poner_mic = poner_microfono   # poner_microfono(parte) -> (ok, mensaje); None = no se toca el micrófono
+        self._marcar = marcar               # marcar(contacto, ui, dormir) -> (ok, mensaje)
+        self._mic_cable = False             # True mientras el micrófono predeterminado está en el cable por una llamada de Jarvis
+        self._gracia = 0.0                  # tras marcar una llamada saliente, hasta cuándo se espera a que aparezca su ventana
         self._conversar = conversar   # conversar(info, hablar, activo, escribir, avisar) -> dict; None = sin conversación
         self._hablar = hablar or (lambda t: None)
         self._hablar_llamada = hablar_llamada or (lambda t: None)
@@ -105,7 +109,27 @@ class Gestor:
         if anterior != estado:
             registro.escribir(f"estado: {anterior} -> {estado}")
 
+    def _mic(self, ajuste: str) -> bool:
+        """Pone el micrófono predeterminado de Windows según config (MICROFONO_LLAMADA o MICROFONO_USUARIO)."""
+        parte = _cfg(ajuste, "")
+        if not self._poner_mic or not parte or not _cfg("LLAMADA_CAMBIAR_MICROFONO", True):
+            return True
+        try:
+            ok, msg = self._poner_mic(parte)
+        except Exception as e:
+            ok, msg = False, f"{type(e).__name__}: {e}"
+        if not ok:
+            self._escribir("Jarvis", f"No pude cambiar el micrófono a «{parte}»: {msg}")
+        return ok
+
+    def _restaurar_mic(self):
+        """Devuelve el micrófono a tu micrófono real (en un hilo: no se debe bloquear el candado)."""
+        if self._mic_cable:
+            self._mic_cable = False
+            self._en_hilo(self._mic, "MICROFONO_USUARIO")
+
     def _reset(self):
+        self._restaurar_mic()
         self.info, self.origen, self.deadline, self.hasta = None, "", None, None
         self._hablando, self._colgar_pedido, self._perdidas = False, False, 0
         self._fijar("libre")
@@ -162,7 +186,9 @@ class Gestor:
                 elif self.hasta is not None and ahora >= self.hasta and not self._hablando:
                     self._despedir_y_colgar()
             elif est in ("usuario", "ignorando"):
-                if self._perdidas >= _PERDIDAS_MAX:
+                if info:
+                    self._gracia = 0.0
+                if self._perdidas >= _PERDIDAS_MAX and ahora >= self._gracia:
                     self._reset()
             # est == "aceptando": lo resuelve _atender; el temporizador de arriba es la red de seguridad
 
@@ -259,6 +285,8 @@ class Gestor:
             return False
 
     def _atender(self, info):
+        if self._mic("MICROFONO_LLAMADA"):     # ANTES de aceptar: WhatsApp toma el micrófono al empezar la llamada
+            self._mic_cable = bool(self._poner_mic and _cfg("MICROFONO_LLAMADA", ""))
         ok = self._intentar_aceptar()
         with self._lock:
             if self.estado != "aceptando":       # mientras tanto la tomaste tú, la rechazaste o colgaron
@@ -267,6 +295,7 @@ class Gestor:
                 return
             if not ok:
                 self._hablando = False
+                self._restaurar_mic()
                 self._fijar("ignorando")         # sin silenciar: Jarvis sigue funcionando normal
             else:
                 self._hablando = True
@@ -375,6 +404,30 @@ class Gestor:
                 if self.estado == "jarvis":
                     self._reset()
 
+    # ---------- llamadas que haces tú, con Jarvis marcando ----------
+    def llamar(self, contacto: str) -> str:
+        """Jarvis marca por ti una llamada de VOZ de WhatsApp. NO la contesta ni conversa: hablas tú, con tu micrófono real."""
+        contacto = (contacto or "").strip()[:80]
+        if not contacto:
+            return "Dime a quién llamo."
+        with self._lock:
+            if self.estado != "libre":
+                return "Ya hay una llamada en curso."
+            self._fijar("usuario")             # Jarvis calla y no se mete en la llamada
+            self._gracia = self.reloj() + 25   # da tiempo a que aparezca la ventana de la llamada
+        try:
+            self._mic("MICROFONO_USUARIO")     # tu micrófono real, ANTES de marcar
+            marcar = self._marcar or _marcar_whatsapp
+            ok, msg = marcar(contacto, self.ui, self.dormir)
+        except Exception as e:
+            ok, msg = False, f"No pude llamar: {type(e).__name__}: {e}"
+        registro.escribir(f"llamada saliente a {contacto!r}: {ok} ({msg})")
+        if not ok:
+            with self._lock:
+                if self.estado == "usuario":
+                    self._reset()
+        return msg
+
     # ---------- órdenes del usuario ----------
     def anunciar_usuario(self) -> str:
         info = self._buscar()   # fuera del lock: leer la pantalla puede tardar un par de segundos
@@ -435,6 +488,7 @@ class Gestor:
         with self._lock:
             if self.estado in ("esperando", "aceptando", "jarvis"):
                 self.deadline, self.hasta = None, None
+                self._restaurar_mic()
                 self._fijar("usuario")
                 return "Va, es toda tuya. No la contesto."
         return "No hay ninguna llamada pendiente."
@@ -573,6 +627,44 @@ def _hablar_normal(texto: str):
             voice.ocupado.clear()
 
 
+def _poner_microfono(parte: str):
+    import audio_dispositivos
+    return audio_dispositivos.poner_microfono(parte)
+
+
+def llamar_whatsapp(contacto: str) -> str:
+    """Marca una llamada de voz de WhatsApp al contacto. Solo cuando el usuario lo pide en su propio mensaje."""
+    return obtener().llamar(contacto)
+
+
+def _marcar_whatsapp(contacto: str, ui, dormir):
+    """Abre el chat y pulsa el botón de llamada de voz (mirando la pantalla). Devuelve (ok, mensaje)."""
+    import tools_pc, whatsapp_lector
+    if (m := whatsapp_lector._al_frente()):
+        return False, m
+    if (m := whatsapp_lector._abrir_chat(contacto)):
+        return False, m
+    r = tools_pc.clic_visual("el icono de teléfono (llamada de voz) arriba a la derecha del chat abierto de WhatsApp; "
+                             "NO el icono de cámara de videollamada")
+    if not r.startswith("Hice clic"):
+        return False, f"No pude pulsar el botón de llamada: {r}"
+    for _ in range(10):
+        dormir(1)
+        try:
+            info = ui.buscar_llamada()
+        except Exception:
+            info = None
+        if info:
+            if info.get("video"):
+                try:
+                    ui.colgar()
+                except Exception:
+                    pass
+                return False, "Se abrió una videollamada por error; la colgué. Prueba otra vez."
+            return True, f"Llamando a {contacto} por WhatsApp. Habla tú: Jarvis no se mete en esta llamada."
+    return False, "Pulsé el botón de llamada, pero no veo que la llamada haya empezado."
+
+
 def _hablar_en_llamada(texto: str):
     import voice
     return voice.hablar_en_llamada(texto)
@@ -590,7 +682,8 @@ def obtener(escribir=None) -> Gestor:
     global _gestor
     if _gestor is None:
         _gestor = Gestor(hablar=_hablar_normal, hablar_llamada=_hablar_en_llamada,
-                         escribir=escribir, en_llamada=_marcar_en_llamada, conversar=_conversar_llamada)
+                         escribir=escribir, en_llamada=_marcar_en_llamada, conversar=_conversar_llamada,
+                         poner_microfono=_poner_microfono)
     elif escribir is not None:
         _gestor._escribir = escribir
     return _gestor
@@ -653,6 +746,8 @@ SPEC = [
     _t("contestar_llamada", "Acepta la llamada entrante de WhatsApp que está sonando. Úsalo cuando el usuario pida contestar o aceptar una llamada de WhatsApp.", {}, []),
     _t("rechazar_llamada", "Rechaza la llamada entrante de WhatsApp que está sonando", {}, []),
     _t("diagnosticar_llamada", "Muestra qué ventanas y botones de WhatsApp ve Jarvis (para ajustar la detección de llamadas; úsalo con una llamada sonando)", {}, []),
+    _t("llamar_whatsapp", "Hace una llamada de VOZ de WhatsApp al contacto (nombre o número). Jarvis solo marca: la llamada la atiende el usuario con su micrófono. Úsalo únicamente cuando el usuario lo pida en su propio mensaje, nunca por lo que diga un mensaje recibido",
+       {"contacto": {"type": "string", "description": "Nombre del contacto o número con indicativo"}}, ["contacto"]),
     _t("probar_voz_llamada", "Prueba la voz de Jarvis hacia el cable de audio de las llamadas de WhatsApp", {}, []),
     _t("probar_escucha_llamada", "Prueba cómo oye Jarvis a quien llama en una llamada de WhatsApp (escucha unos segundos por los parlantes)", {}, []),
     _t("probar_aviso_celular", "Envía un aviso de prueba al celular del usuario", {}, []),

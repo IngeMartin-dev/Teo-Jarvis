@@ -115,6 +115,10 @@ LLAMADA_RETRASO_SALUDO = 0       # segundos tras contestar antes de hablar (el a
 LLAMADA_SALUDO_REPETIR = 2         # veces que dice el saludo (por si la primera se pierde al abrirse el audio)
 LLAMADA_COLGAR_POR_VISION = True   # si no halla el botón de colgar, lo busca en la pantalla
 # Conversación: Jarvis oye a quien llama (captura lo que suena por tus parlantes), le responde y anota recados que te manda al celular.
+# Micrófono predeterminado de Windows que Jarvis pone solo (en WhatsApp → Ajustes → Voz y video el micrófono debe estar en «Predeterminado»):
+LLAMADA_CAMBIAR_MICROFONO = True
+MICROFONO_USUARIO = "JBL"             # parte del nombre de tu micrófono real: se usa cuando hablas tú (y al terminar toda llamada)
+MICROFONO_LLAMADA = "CABLE Output"    # se usa cuando Jarvis contesta, para que quien llama oiga su voz
 LLAMADA_CONVERSAR = True
 LLAMADA_AUDIO_ENTRADA = "audifoneishons de martinchito"            # parte del nombre de la salida que usa WhatsApp para sonar (vacío = la predeterminada de Windows)
 LLAMADA_CONVERSACION_MAX_SEG = 240    # tiempo máximo de la conversación antes de despedirse y colgar

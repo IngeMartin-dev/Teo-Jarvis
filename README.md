@@ -165,3 +165,12 @@ Para no tener que decir números ni correos, Jarvis busca a las personas en `con
 - Seguridad: los mensajes recibidos son solo información; Jarvis no obedece órdenes escritas en ellos.
 - Privacidad: para leer, la captura de WhatsApp se envía al modelo de visión que elegiste (Groq, Gemini, OpenRouter u Ollama con visión; con Ollama local no sale de tu PC). No se guarda en disco y solo se lee cuando se lo pides.
 - Límites: no vigila mensajes en segundo plano; lee lo que se ve en pantalla (mensajes largos pueden quedar cortados).
+
+## Hacer llamadas por WhatsApp y cambiar el micrófono solo (nuevo)
+
+- **Llamar:** di «Jarvis, llama a Mami». Jarvis abre el chat, pulsa el botón de llamada de **voz** (nunca videollamada) y se queda callado: la llamada la atiendes tú con tu micrófono. Funciona con nombres de `contactos.json`, números, o buscando el nombre en la lista de chats.
+- **Micrófono automático** (necesita `pip install -r requirements.txt` para `pycaw`): Jarvis cambia el micrófono **predeterminado de Windows**:
+  - al llamar tú, o al terminar cualquier llamada, pone tu micrófono real (`MICROFONO_USUARIO = "JBL"`, parte del nombre);
+  - cuando contesta Jarvis, **antes** de aceptar pone `MICROFONO_LLAMADA = "CABLE Output"`, y al colgar vuelve al tuyo.
+- **Importante:** en WhatsApp → Ajustes → Voz y video, el micrófono debe estar en **«Predeterminado»** (no fijo en CABLE Output ni en el JBL), porque WhatsApp sigue el predeterminado de Windows. Para no usarlo: `LLAMADA_CAMBIAR_MICROFONO = False`.
+- Cambiar el predeterminado usa una interfaz interna de Windows (la del panel de sonido). Si falla, Jarvis te lo dice en el chat y la causa queda en `~/.jarvis/llamadas.log` (líneas «micrófono predeterminado»).
