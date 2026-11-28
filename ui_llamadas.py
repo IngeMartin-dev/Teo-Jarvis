@@ -317,12 +317,16 @@ def pulsar_boton_llamada() -> bool:
         if not ventanas:
             return False
         hwnd = ventanas[0]["hwnd"]
+        vistos = []
         for tipo in ("Button", "Hyperlink", "Custom"):
             for nombre, e in _controles(hwnd, tipo):
+                vistos.append(f"{tipo}:{nombre[:40]}")
                 if rx.search(nombre) and not otros.search(nombre):
                     _accionar(e)
                     registro.escribir(f"pulsé el botón de llamada ({nombre!r})")
                     return True
+        registro.escribir(f"no hallé el botón de llamada en {ventanas[0]['titulo']!r} {ventanas[0]['w']}x{ventanas[0]['h']}; "
+                          f"controles vistos: {vistos[:40]}")
         return False
     return bool(en_hilo(tarea, _timeout()))
 
