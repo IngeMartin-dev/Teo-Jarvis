@@ -318,7 +318,10 @@ def ventana_principal():
 def pulsar_boton_llamada() -> bool:
     """Pulsa el botón de llamada de VOZ del chat abierto en la ventana principal de WhatsApp, buscándolo por su nombre
     (LLAMADA_BTN_LLAMAR). Nunca el de video."""
-    rx = re.compile(getattr(config, "LLAMADA_BTN_LLAMAR", r"voice call|audio call|llamada de voz|llamada de audio|\bllamar\b"), re.I)
+    # En WhatsApp en español el botón se llama exactamente «Llamada» (el de video, «Videollamada»); hay muchos controles que
+    # solo CONTIENEN la palabra («Llamada 18 segundos 23:18», «Llamadas»), por eso el nombre tiene que coincidir completo.
+    rx = re.compile(getattr(config, "LLAMADA_BTN_LLAMAR",
+                            r"^\s*(llamada|llamada de voz|llamada de audio|llamar|voice call|audio call|call)\s*$"), re.I)
     otros = re.compile(r"video|end|decline|accept|colgar|rechazar|aceptar|finalizar", re.I)
 
     def tarea():

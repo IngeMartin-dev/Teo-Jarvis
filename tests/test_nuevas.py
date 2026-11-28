@@ -933,6 +933,21 @@ class TestMicrofonoYLlamadaSaliente(unittest.TestCase):
             self.assertTrue(llamadas._marcar_whatsapp("hermana", ui, lambda s: None)[0])
             c.assert_called_once_with(1771, 71)
 
+    def test_pulsar_boton_llamada_por_nombre_exacto(self):
+        pulsados = []
+
+        class E:
+            def __init__(s, n): s.n = n
+            def invoke(s): pulsados.append(s.n)
+        controles = [("Llamadas", E("tab")), ("Videollamada", E("video")), ("Llamada", E("voz")),
+                     ("Llamada 18 segundos 23:18", E("historial"))]
+        v = {"hwnd": 5, "titulo": "WhatsApp", "exe": "whatsapp.root.exe", "w": 1936, "h": 1048, "left": 0, "top": 0}
+        with mock.patch.object(ui_llamadas, "ventanas_whatsapp", return_value=[v]), \
+                mock.patch.object(ui_llamadas, "_controles", side_effect=lambda h, tipo: controles if tipo == "Button" else []), \
+                mock.patch.object(ui_llamadas, "en_hilo", side_effect=lambda fn, t: fn()):
+            self.assertTrue(ui_llamadas.pulsar_boton_llamada())
+        self.assertEqual(pulsados, ["voz"])
+
     def test_posicion_del_boton_por_config_o_aprendida(self):
         ui = types.SimpleNamespace(ventana_principal=lambda: {"w": 1936, "h": 1048})
         with mock.patch.object(config, "LLAMADA_BOTON_LLAMAR_XY", (1771, 71), create=True):
