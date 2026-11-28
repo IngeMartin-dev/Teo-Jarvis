@@ -281,6 +281,8 @@ def escuchar_en_bucle(al_oir_comando, activo=lambda: True, atajo=None):
         except Exception:   # silencio, no entendió, o sin internet
             continue
         ultimo = time.time()
+        if re.search(r"\bllam", texto):       # para diagnosticar órdenes de llamada mal reconocidas (solo se anotan las que hablan de llamar)
+            _log(f"oí: {texto!r} (conversando={conversando.is_set()})")
         if atajo is not None:
             try:
                 if atajo(texto):
