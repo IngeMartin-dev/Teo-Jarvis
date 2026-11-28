@@ -864,6 +864,25 @@ class TestMicrofonoYLlamadaSaliente(unittest.TestCase):
             g.tick()
         self.assertEqual(g.estado, "libre")                             # colgaron: libre otra vez
 
+    def test_llama_a_un_contacto_marca_directo_sin_modelo(self):
+        g, ui, reloj, reg = nuevo_gestor()
+        marcadas = []
+        g._marcar = lambda c, u, d: (marcadas.append(c) or (True, "Llamando"))
+        with mock.patch("contactos.resolver", return_value=("573001112222", None)):
+            for frase in ("Jarvis, llama a hermana", "llámale a hermana", "hazle una llamada a hermana", "llama a hermana por whatsapp"):
+                g._reset()
+                self.assertEqual(g.manejar_llamar(frase), "Llamando", frase)
+        self.assertEqual(marcadas, ["hermana"] * 4)
+
+    def test_llama_a_algo_que_no_es_contacto_lo_deja_al_modelo(self):
+        g, ui, reloj, reg = nuevo_gestor()
+        g._marcar = lambda c, u, d: (_ for _ in ()).throw(AssertionError("no debe llamar"))
+        with mock.patch("contactos.resolver", return_value=(None, None)):
+            self.assertIsNone(g.manejar_llamar("llama a un taxi"))
+            self.assertIsNone(g.manejar_llamar("llama a la función principal"))
+            self.assertIsNone(g.manejar_llamar("llama a Pedro"))              # desconocido y sin «por WhatsApp»
+            self.assertIsNone(g.manejar_llamar("abre chrome"))
+
     def test_herramienta_llamar_visible(self):
         n = {f["function"]["name"] for f in tools.seleccionar("llama a Mami")}
         self.assertIn("llamar_whatsapp", n)

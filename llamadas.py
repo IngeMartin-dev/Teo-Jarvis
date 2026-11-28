@@ -33,6 +33,9 @@ _RE_ACEPTAR = re.compile(r"\b(contesta(la|r)?|cont[eé]stala|responde(la)?|resp[
 _RE_PRUEBA_VOZ = re.compile(r"\b(prueba|probar|probemos|testea|test)\b.*\bvoz\b.*\b(llamada|cable)\b|"
                             r"\b(prueba|probar)\b.*\b(cable|audio)\b.*\bllamada\b", re.I)
 _RE_PRUEBA_OIDO = re.compile(r"\b(prueba|probar|probemos|testea|test)\b.*\b(o[ií]do|escucha|o[ií]r)\b.*\b(llamada)\b", re.I)
+_RE_LLAMAR = re.compile(r"^(?:por favor[ ,]+)?(?:(?:haz(?:me)?|hazle) una llamada(?: de whatsapp| por whatsapp)? a|"
+                        r"llama(?:r|le)?(?: por (?:whatsapp|wasap))? a|ll[aá]male a|ll[aá]mala a|marca(?:le)? a)\s+(.+?)"
+                        r"(?:\s+por (?:whatsapp|wasap))?[ ,.!?]*$", re.I)
 _RE_DIAGNOSTICO = re.compile(r"\bdiagn[oó]stic\w*\b.*\bllamada\b|\bllamada\b.*\bdiagn[oó]stic\w*\b", re.I)
 _COLCHON_VOZ = 3.0   # segundos extra cuando el usuario avisa de la llamada (lo que tarda Jarvis en responder en voz alta)
 _PERDIDAS_MAX = 3    # lecturas seguidas sin ver la ventana antes de dar la llamada por terminada
@@ -561,6 +564,34 @@ class Gestor:
             pass
         return t.strip(" ,.!¡¿?")
 
+    def _es_contacto(self, destino: str) -> bool:
+        """¿Es alguien a quien se puede llamar sin dudas (número, contacto guardado o recordado)?"""
+        try:
+            import contactos, tools_pc
+            if tools_pc._telefono(destino) or tools_pc._telefono_en_memoria(destino):
+                return True
+            valor, _err = contactos.resolver(destino, "whatsapp")
+            return bool(valor)
+        except Exception:
+            return False
+
+    def manejar_llamar(self, texto: str):
+        """«Llama a hermana»: marca DIRECTO, sin pasar por el modelo (que a veces mandaba un mensaje en vez de llamar).
+        Solo si es un contacto conocido, un número, o si dices «por WhatsApp»; si no, None y lo decide el modelo."""
+        if not _permitido():
+            return None
+        t = self._sin_wake(texto)
+        m = _RE_LLAMAR.match(t)
+        if not m:
+            return None
+        destino = m.group(1).strip(" ,.!¿?")
+        por_whatsapp = bool(re.search(r"whatsapp|wasap", t, re.I))
+        if not destino or re.match(r"(la|el|los|las|un|una|mi|su|tu)\s+(?!mam|pap|herman|abuel|tía|tia|tío|tio)", destino, re.I):
+            return None
+        if not (self._es_contacto(destino) or por_whatsapp):
+            return None
+        return self.llamar(destino)
+
     def manejar_texto(self, texto: str):
         """Respuesta (str) si el texto trata de una llamada de WhatsApp; None si no tiene que ver con llamadas."""
         if not _permitido():
@@ -695,6 +726,11 @@ def iniciar(escribir=None) -> Gestor:
     if _cfg("LLAMADAS_VIGILAR", True) and _permitido():
         threading.Thread(target=g.ejecutar, daemon=True).start()
     return g
+
+
+def manejar_llamar(texto: str):
+    """Para brain.py: «llama a X» se resuelve sin modelo. None si no es una orden de llamar a alguien conocido."""
+    return obtener().manejar_llamar(texto)
 
 
 def manejar_texto(texto: str):
