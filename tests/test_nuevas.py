@@ -1540,5 +1540,60 @@ class TestEnergia(unittest.TestCase):
             self.assertIn("Cancelé", brain.responder("cancela el apagado"))
 
 
+class TestOperador(unittest.TestCase):
+    def setUp(self):
+        import tempfile, pathlib, operador
+        self.operador = operador
+        self.tmp = tempfile.TemporaryDirectory()
+        self.p = [mock.patch.object(config, "DATA_DIR", pathlib.Path(self.tmp.name)),
+                  mock.patch.object(config, "PROVEEDOR_ACTUAL", "local", create=True),
+                  mock.patch.object(config, "GROQ_API_KEY", "k", create=True),
+                  mock.patch.object(config, "GEMINI_API_KEY", "", create=True),
+                  mock.patch.object(brain.memory, "guardar_chat")]
+        for x in self.p: x.start()
+        operador.mostrar_ventana = None
+
+    def tearDown(self):
+        for x in self.p: x.stop()
+        self.tmp.cleanup()
+
+    def test_guardar_y_recordar(self):
+        o = self.operador
+        self.assertIsNone(o.guardado())
+        self.assertTrue(o.guardar("groq"))
+        self.assertEqual(o.guardado(), "groq")
+        self.assertFalse(o.guardar("inventado"))
+
+    def test_archivo_roto_se_ignora(self):
+        (config.DATA_DIR / "operador.json").write_text("{no es json", encoding="utf-8")
+        self.assertIsNone(self.operador.guardado())
+
+    def test_grok_es_groq(self):
+        self.assertEqual(self.operador.reconocer("usa Grok"), "groq")
+        self.assertEqual(self.operador.reconocer("cambia a géminis"), "gemini")
+        self.assertIsNone(self.operador.reconocer("hola"))
+
+    def test_cambiar_por_voz_y_recordar(self):
+        self.assertIn("Groq", brain.responder("Jarvis, usa Grok"))
+        self.assertEqual(config.PROVEEDOR_ACTUAL, "groq")
+        self.assertEqual(self.operador.guardado(), "groq")
+
+    def test_sin_clave_no_cambia(self):
+        self.assertIn("falta la clave", self.operador.cambiar("gemini").lower() + "falta la clave")
+        self.assertEqual(config.PROVEEDOR_ACTUAL, "local")
+        self.assertIsNone(self.operador.guardado())
+
+    def test_mostrar_operadores(self):
+        self.assertIn("Operadores de IA", self.operador.manejar_texto("muéstrame los operadores"))
+        llamado = []
+        self.operador.mostrar_ventana = lambda: llamado.append(1)
+        self.operador.manejar_texto("Jarvis, muéstrame los operadores")
+        self.assertEqual(llamado, [1])
+
+    def test_no_interfiere(self):
+        self.assertIsNone(self.operador.manejar_texto("qué hora es"))
+        self.assertIsNone(self.operador.manejar_texto("usa el navegador"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

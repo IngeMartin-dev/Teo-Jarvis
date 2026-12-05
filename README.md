@@ -49,6 +49,10 @@ Notas:
 ## Llamadas de WhatsApp, clic por visión, instalador y energía (nuevo)
 Con el entorno activo: `python -m pip install -r requirements.txt` (agrega `sounddevice`).
 
+### Operador de IA recordado
+- La primera vez eliges el operador (Local, Gemini, Groq…); Jarvis lo **recuerda** (`~/.jarvis/operador.json`) y al volver a encender el PC arranca con él, sin preguntar.
+- «Jarvis, muéstrame los operadores» abre la ventana para elegir otro; «Jarvis, usa Groq» (o «cambia a Gemini») lo cambia al instante si ya tiene su clave. «Grok» se entiende como Groq.
+
 ### Contestar llamadas de WhatsApp
 - **Cómo funciona:** Jarvis vigila WhatsApp Desktop. Cuando entra una llamada te avisa por voz («Te está llamando X, di contesta y la acepto»).
   - Dices **«Jarvis, contesta»** (o «acepta», «atiende») → la acepta. **«Rechaza»** → la rechaza. **«Yo contesto»** → no hace nada.

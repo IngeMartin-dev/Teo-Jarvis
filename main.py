@@ -6,7 +6,7 @@ from pathlib import Path
 import pystray
 from PIL import Image, ImageDraw
 
-import brain, voice, config, llamadas
+import brain, voice, config, llamadas, operador
 
 try:  # coordenadas correctas en pantallas con escalado
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
@@ -21,41 +21,45 @@ root.configure(bg="#0b1220")
 root.withdraw()  # arranca oculto en la bandeja
 
 
-def elegir_proveedor():
-    """Pide el modo de IA antes de iniciar escucha y bandeja."""
-    ventana = tk.Toplevel(root)
-    ventana.title("Iniciar Jarvis")
-    ventana.geometry("760x205")
-    ventana.resizable(False, False)
-    ventana.configure(bg="#0b1220")
-    # La ventana raíz empieza oculta; no hacerla transient de esa raíz porque
-    # Windows puede ocultarla junto con su padre antes de que arranque mainloop.
-    ventana.attributes("-topmost", True)
-    tk.Label(ventana, text="¿Cómo quieres iniciar Jarvis?", bg="#0b1220", fg="white",
-             font=("Segoe UI", 13, "bold")).pack(pady=(24, 16))
-    tk.Label(ventana, text="Puedes cambiar esta opción cada vez que lo abras.", bg="#0b1220",
-             fg="#94a3b8", font=("Segoe UI", 9)).pack(pady=(0, 14))
-    fila = tk.Frame(ventana, bg="#0b1220")
-    fila.pack()
-    elegido = {"valor": None}
+def elegir_proveedor(forzar=False):
+    """Pide el operador de IA solo la primera vez (o si forzar=True); después recuerda el elegido."""
+    guardado = operador.guardado()
+    if guardado and not forzar:
+        elegido = {"valor": guardado}
+    else:
+        ventana = tk.Toplevel(root)
+        ventana.title("Iniciar Jarvis")
+        ventana.geometry("760x205")
+        ventana.resizable(False, False)
+        ventana.configure(bg="#0b1220")
+        # La ventana raíz empieza oculta; no hacerla transient de esa raíz porque
+        # Windows puede ocultarla junto con su padre antes de que arranque mainloop.
+        ventana.attributes("-topmost", True)
+        tk.Label(ventana, text="¿Cómo quieres iniciar Jarvis?", bg="#0b1220", fg="white",
+                 font=("Segoe UI", 13, "bold")).pack(pady=(24, 16))
+        tk.Label(ventana, text="Se recordará tu elección. Para cambiarla di «Jarvis, muéstrame los operadores».", bg="#0b1220",
+                 fg="#94a3b8", font=("Segoe UI", 9)).pack(pady=(0, 14))
+        fila = tk.Frame(ventana, bg="#0b1220")
+        fila.pack()
+        elegido = {"valor": None}
 
-    def seleccionar(nombre):
-        elegido["valor"] = nombre
-        ventana.destroy()
+        def seleccionar(nombre):
+            elegido["valor"] = nombre
+            ventana.destroy()
 
-    for nombre, etiqueta in (("local", "Local (Ollama)"), ("gemini", "Gemini"),
-                             ("groq", "Groq"), ("openrouter", "OpenRouter gratis"),
-                             ("mistral", "Mistral"), ("cloudflare", "Cloudflare gratis")):
-        tk.Button(fila, text=etiqueta, command=lambda n=nombre: seleccionar(n), width=14,
-                  bg="#111a2e", fg="white", activebackground="#164e63", relief="flat",
-                  padx=5, pady=9).pack(side="left", padx=5)
-    ventana.protocol("WM_DELETE_WINDOW", lambda: seleccionar("local"))
-    ventana.update_idletasks()
-    ventana.deiconify()
-    ventana.lift()
-    ventana.focus_force()
-    ventana.grab_set()
-    root.wait_window(ventana)
+        for nombre, etiqueta in (("local", "Local (Ollama)"), ("gemini", "Gemini"),
+                                 ("groq", "Groq"), ("openrouter", "OpenRouter gratis"),
+                                 ("mistral", "Mistral"), ("cloudflare", "Cloudflare gratis")):
+            tk.Button(fila, text=etiqueta, command=lambda n=nombre: seleccionar(n), width=14,
+                      bg=("#164e63" if nombre == operador.actual() else "#111a2e"), fg="white", activebackground="#164e63", relief="flat",
+                      padx=5, pady=9).pack(side="left", padx=5)
+        ventana.protocol("WM_DELETE_WINDOW", lambda: seleccionar(operador.actual() if forzar else "local"))
+        ventana.update_idletasks()
+        ventana.deiconify()
+        ventana.lift()
+        ventana.focus_force()
+        ventana.grab_set()
+        root.wait_window(ventana)
     proveedor = elegido["valor"] or "local"
     if proveedor == "cloudflare" and (not config.CLOUDFLARE_ACCOUNT_ID or not config.CLOUDFLARE_API_TOKEN):
         dialogo = tk.Toplevel(root)
@@ -153,11 +157,14 @@ def elegir_proveedor():
                 lineas = [l for l in lineas if not l.strip().startswith(prefijo)]
                 lineas.append(f"{atributo}={clave.strip()}")
                 ruta_env.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+    if proveedor == elegido["valor"]:      # solo se recuerda lo que de verdad quedó en uso (no el «local» de un intento fallido)
+        operador.guardar(proveedor)
     config.PROVEEDOR_ACTUAL = proveedor
     return proveedor
 
 
 PROVEEDOR_ACTUAL = elegir_proveedor()
+operador.mostrar_ventana = lambda: root.after(0, lambda: elegir_proveedor(forzar=True))   # «Jarvis, muéstrame los operadores»
 
 log = scrolledtext.ScrolledText(root, bg="#0b1220", fg="#7dd3fc", font=("Consolas", 10), wrap="word", state="disabled")
 log.pack(fill="both", expand=True, padx=8, pady=(8, 4))

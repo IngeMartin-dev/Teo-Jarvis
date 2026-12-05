@@ -1,7 +1,7 @@
 """Cerebro: habla con Ollama y ejecuta herramientas."""
 import json, re, requests, time
 from datetime import datetime
-import config, memory, tools
+import config, memory, tools, operador
 import llamadas as llamadas_wa
 import energia
 
@@ -178,6 +178,15 @@ def responder(texto: str) -> str:
             out = tools.ejecutar_rutina(frase)
             memory.guardar_chat("user", texto); memory.guardar_chat("assistant", out)
             return out
+
+    # Atajo sin LLM: «muéstrame los operadores» / «usa Groq» (cambiar el operador de IA)
+    try:
+        out = operador.manejar_texto(texto)
+    except Exception as e:
+        out = f"No pude cambiar el operador: {e}"
+    if out is not None:
+        memory.guardar_chat("user", texto); memory.guardar_chat("assistant", out)
+        return out
 
     # Atajo sin LLM: «llama a hermana» marca la llamada directamente (el modelo a veces mandaba un mensaje en vez de llamar)
     try:
