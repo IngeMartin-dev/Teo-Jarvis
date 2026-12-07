@@ -49,10 +49,16 @@ TIMEZONE = "America/Bogota"
 # --- Voz ---
 # Frase de activación (acepta variantes que el reconocedor suele confundir)
 WAKE_REGEX = r"^\s*(?:hola|oye|hey|ey|ok)?[ ,]*(?:jarvis|yarvis|harvis|jarvi|yervis|jarbis|jarves|yarbis)\b[ ,.!¿?]*"
-# Tras activarlo, Jarvis sigue escuchando SIN que repitas "hola Jarvis" hasta que digas una de estas:
+# False (por defecto) = CADA orden por voz debe empezar con «Jarvis» («Jarvis, abre Chrome»). Todo lo que se oiga sin esa
+# palabra se ignora, así no se mete cuando hablas con otra persona o estás en una llamada.
+# True = modo antiguo: dices «Hola Jarvis» una vez y sigue escuchando hasta una de las END_PHRASES.
+CONVERSACION_CONTINUA = False
+# Excepción pequeña del modo estricto: si dices solo «Jarvis» (él responde «Dime») o si Jarvis te hace una pregunta,
+# acepta UNA frase más sin la palabra clave durante estos segundos. 0 = nunca: siempre hace falta decir «Jarvis».
+SEGUIMIENTO_SEG = 8
 END_PHRASES = ["adiós jarvis", "adios jarvis", "hasta luego", "eso es todo", "descansa",
                "ya puedes descansar", "modo reposo", "chao jarvis"]
-# Segundos de silencio tras los que vuelve a reposo. 0 = nunca (solo con las frases de arriba).
+# Solo modo continuo: segundos de silencio tras los que vuelve a reposo. 0 = nunca (solo con las frases de arriba).
 CONVERSATION_TIMEOUT = 0
 LANG = "es-CO"
 VOICE_ENABLED = True

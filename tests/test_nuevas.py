@@ -233,11 +233,13 @@ class TestLlamadas(unittest.TestCase):
         self.assertTrue(g.atajo_voz("jarvis yo me encargo") or True)
         self.assertEqual([k for k, _ in reg.hablado if k == "normal"][-1:], [k for k, _ in reg.hablado if k == "normal"][-1:])
 
-    def test_atajo_voz_contesta_sin_palabra_clave(self):
+    def test_atajo_voz_contesta_exige_palabra_clave(self):
         g, ui, reloj, reg = nuevo_gestor()
         ui.info = ENTRANTE
         g.tick()
-        self.assertTrue(g.atajo_voz("contesta"))
+        self.assertFalse(g.atajo_voz("contesta"))                 # sin «Jarvis» no hace nada
+        self.assertEqual(ui.llamadas, [])
+        self.assertTrue(g.atajo_voz("jarvis contesta"))
         self.assertEqual(ui.llamadas, ["aceptar"])
         self.assertFalse(any(k == "normal" and "contest" in t.lower() for k, t in reg.hablado[1:]))   # en llamada no habla
 
@@ -1378,6 +1380,96 @@ class TestBrainYSeleccion(unittest.TestCase):
                 mock.patch.object(brain.memory, "guardar_chat"):
             self.assertEqual(brain.responder("Jarvis contesta"), "Listo, la contesté.")
         self.assertEqual(ui.llamadas, ["aceptar"])
+
+
+class TestPalabraClave(unittest.TestCase):
+    """Modo estricto: cada orden por voz debe empezar con «Jarvis»; lo demás se ignora."""
+
+    def setUp(self):
+        voice.desarmar()
+        voice.conversando.clear()
+
+    def tearDown(self):
+        voice.desarmar()
+
+    def test_sin_jarvis_se_ignora(self):
+        for frase in ("abre chrome", "hola, cómo estás", "mañana nos vemos a las tres", "contesta",
+                      "le dije que jarvis es un buen nombre"):
+            self.assertEqual(voice.clasificar(frase), ("ignorar", ""), frase)
+
+    def test_hola_jarvis_solo_no_deja_escuchando(self):
+        self.assertEqual(voice.clasificar("hola jarvis"), ("solo_clave", ""))
+        self.assertEqual(voice.clasificar("abre chrome"), ("ignorar", ""))   # sigue sin escuchar sin la palabra
+
+    def test_jarvis_con_orden(self):
+        self.assertEqual(voice.clasificar("jarvis abre chrome"), ("comando", "abre chrome"))
+        self.assertEqual(voice.clasificar("hola jarvis, inicia mi día"), ("comando", "inicia mi día"))
+        self.assertEqual(voice.clasificar("yarvis qué hora es"), ("comando", "qué hora es"))   # variante del reconocedor
+
+    def test_despedida_con_jarvis(self):
+        self.assertEqual(voice.clasificar("jarvis descansa")[0], "fin")
+        self.assertEqual(voice.clasificar("eso es todo"), ("ignorar", ""))     # sin «Jarvis» no reacciona ni a una despedida
+
+    def test_ventana_de_una_sola_frase(self):
+        voice.armar(5)
+        self.assertTrue(voice.armado())
+        self.assertEqual(voice.clasificar("abre la calculadora", armado_=voice.armado()), ("comando", "abre la calculadora"))
+        voice.desarmar()
+        self.assertFalse(voice.armado())
+
+    def test_ventana_caduca(self):
+        with mock.patch.object(voice.time, "time", return_value=1000.0):
+            voice.armar(5)
+        with mock.patch.object(voice.time, "time", return_value=1010.0):
+            self.assertFalse(voice.armado())
+
+    def test_seguimiento_cero_nunca_arma(self):
+        with mock.patch.object(config, "SEGUIMIENTO_SEG", 0):
+            voice.armar()
+            self.assertFalse(voice.armado())
+
+    def test_modo_continuo_sigue_disponible(self):
+        with mock.patch.object(config, "CONVERSACION_CONTINUA", True):
+            self.assertEqual(voice.clasificar("abre chrome", conversando_=True), ("comando", "abre chrome"))
+            self.assertEqual(voice.clasificar("abre chrome", conversando_=False), ("ignorar", ""))
+            self.assertEqual(voice.clasificar("eso es todo", conversando_=True)[0], "fin")
+            voice.armar(5)
+            self.assertFalse(voice.armado())     # en continuo no hay ventana aparte
+
+    def test_bucle_ignora_lo_que_no_lleva_jarvis(self):
+        """Prueba de extremo a extremo del bucle de escucha con un micrófono simulado."""
+        frases = iter(["estoy en una llamada con mi jefe", "jarvis abre chrome", "gracias, nos vemos", "jarvis", "qué hora es",
+                       "otra cosa sin clave"])
+        oidas, dichas = [], []
+
+        class Rec:
+            dynamic_energy_threshold = True
+            pause_threshold = 1.0
+
+            def adjust_for_ambient_noise(self, *a, **k): pass
+
+            def listen(self, *a, **k):
+                return "audio"
+
+            def recognize_google(self, audio, language=None):
+                try:
+                    return next(frases)
+                except StopIteration:
+                    raise SystemExit
+
+        class Mic:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        sr = types.SimpleNamespace(Recognizer=Rec, Microphone=Mic)
+        with mock.patch.object(voice, "OK", True), mock.patch.object(voice, "sr", sr, create=True), \
+                mock.patch.object(voice, "hablar", lambda t: dichas.append(t)):
+            try:
+                voice.escuchar_en_bucle(oidas.append)
+            except SystemExit:
+                pass
+        self.assertEqual(oidas, ["abre chrome", "qué hora es"])
+        self.assertEqual(dichas, ["Dime."])
 
 
 class TestVoz(unittest.TestCase):

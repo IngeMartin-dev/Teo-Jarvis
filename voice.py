@@ -1,7 +1,9 @@
-"""Voz: modo conversación continua + síntesis de voz.
+"""Voz: escucha con palabra clave + síntesis de voz.
 
-Flujo: dices «Hola Jarvis» una vez -> queda en modo conversación y te escucha SIN que repitas
-la frase de activación, hasta que digas «adiós Jarvis» / «eso es todo» (o pase CONVERSATION_TIMEOUT).
+Modo estricto (por defecto, CONVERSACION_CONTINUA = False): CADA orden debe empezar con «Jarvis». Lo que se oiga sin esa
+palabra se ignora (llamadas, reuniones, charlas). Única excepción, de una sola frase y pocos segundos (SEGUIMIENTO_SEG):
+después de un «Jarvis» solo, o de una pregunta que Jarvis te haga a ti.
+Modo continuo (CONVERSACION_CONTINUA = True): «Hola Jarvis» una vez y sigue escuchando hasta «adiós Jarvis» / «eso es todo».
 Mientras habla o piensa no escucha, para no oírse a sí mismo.
 """
 import re, threading, time, wave
@@ -255,6 +257,43 @@ def _es_fin(t: str) -> bool:
     return any(f in t for f in config.END_PHRASES)
 
 
+_armado_hasta = 0.0   # hasta cuándo se acepta UNA frase sin «Jarvis» (solo modo estricto)
+
+
+def armar(segundos=None):
+    """Abre la ventana de una sola frase sin «Jarvis» (tras un «Jarvis» solo o una pregunta de Jarvis)."""
+    global _armado_hasta
+    seg = config.SEGUIMIENTO_SEG if segundos is None else segundos
+    _armado_hasta = time.time() + seg if (seg and not config.CONVERSACION_CONTINUA) else 0.0
+
+
+def desarmar():
+    global _armado_hasta
+    _armado_hasta = 0.0
+
+
+def armado() -> bool:
+    return time.time() < _armado_hasta
+
+
+def clasificar(texto: str, conversando_: bool = False, armado_: bool = False):
+    """Decide qué hacer con una frase oída. Devuelve (accion, comando):
+    «ignorar» (no se dirigía a Jarvis), «fin» (despedida), «solo_clave» (dijo solo «Jarvis») o «comando» (+ la orden)."""
+    m = _WAKE.match(texto)
+    if config.CONVERSACION_CONTINUA and conversando_:
+        if _es_fin(texto):
+            return "fin", ""
+        return ("comando", texto[m.end():].strip(" ,.") if m else texto)
+    if not m and not armado_:
+        return "ignorar", ""
+    if m and _es_fin(texto):
+        return "fin", ""
+    comando = texto[m.end():].strip(" ,.") if m else texto
+    if comando:
+        return "comando", comando
+    return "solo_clave", ""
+
+
 def escuchar_en_bucle(al_oir_comando, activo=lambda: True, atajo=None):
     """atajo(texto) -> True si ya se atendió esa frase (p. ej. «contesta» durante una llamada) y no hay que procesarla."""
     if not OK:
@@ -282,36 +321,36 @@ def escuchar_en_bucle(al_oir_comando, activo=lambda: True, atajo=None):
             continue
         ultimo = time.time()
         if re.search(r"\bllam", texto):       # para diagnosticar órdenes de llamada mal reconocidas (solo se anotan las que hablan de llamar)
-            _log(f"oí: {texto!r} (conversando={conversando.is_set()})")
+            _log(f"oí: {texto!r} (conversando={conversando.is_set()}, armado={armado()})")
+        estaba_armado = armado()
         if atajo is not None:
             try:
                 if atajo(texto):
+                    if estaba_armado:
+                        desarmar()
                     continue
             except Exception:
                 pass
-        m = _WAKE.match(texto)
-        if conversando.is_set():
-            if _es_fin(texto):
-                conversando.clear()
-                ocupado.set()
-                try:
-                    hablar("Aquí estaré cuando me necesites.")
-                finally:
-                    ocupado.clear()
-                continue
-            comando = texto[m.end():].strip(" ,.") if m else texto
-            if comando:
-                al_oir_comando(comando)
-        else:
-            if not m:
-                continue
+        accion, comando = clasificar(texto, conversando.is_set(), estaba_armado)
+        if accion == "ignorar":
+            continue                                  # no empezó con «Jarvis»: no era para él
+        desarmar()
+        if accion == "fin":
+            conversando.clear()
+            ocupado.set()
+            try:
+                hablar("Aquí estaré cuando me necesites.")
+            finally:
+                ocupado.clear()
+            continue
+        if config.CONVERSACION_CONTINUA:
             conversando.set()
-            comando = texto[m.end():].strip(" ,.")
-            if comando:
-                al_oir_comando(comando)
-            else:
-                ocupado.set()
-                try:
-                    hablar("Dime.")
-                finally:
-                    ocupado.clear()
+        if accion == "comando":
+            al_oir_comando(comando)
+        else:                                         # solo dijo «Jarvis»
+            ocupado.set()
+            try:
+                hablar("Dime.")
+            finally:
+                ocupado.clear()
+            armar()                                   # la siguiente frase (una sola) no necesita la palabra clave

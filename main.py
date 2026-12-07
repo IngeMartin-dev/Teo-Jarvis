@@ -243,6 +243,8 @@ def procesar(texto: str):
             out = brain.responder(texto)
             escribir("Jarvis", out)
             voice.hablar(out)
+            if out.rstrip().endswith("?"):
+                voice.armar()   # si Jarvis te pregunta algo, aceptas UNA respuesta sin decir «Jarvis»
         finally:
             time.sleep(0.2)
             voice.ocupado.clear()
@@ -297,6 +299,10 @@ threading.Thread(target=tray.run, daemon=True).start()
 threading.Thread(target=voice.escuchar_en_bucle, args=(procesar, lambda: activo),
                  kwargs={"atajo": gestor_llamadas.atajo_voz}, daemon=True).start()
 
-escribir("Jarvis", "Listo. Escríbeme o di «Hola Jarvis». Después seguiré escuchándote hasta que digas «adiós Jarvis».")
+if config.CONVERSACION_CONTINUA:
+    escribir("Jarvis", "Listo. Escríbeme o di «Hola Jarvis». Después seguiré escuchándote hasta que digas «adiós Jarvis».")
+else:
+    escribir("Jarvis", "Listo. Escríbeme o di «Jarvis» y tu orden en la misma frase, por ejemplo «Jarvis, abre Chrome». "
+                       "Sin esa palabra no te escucho, así no me meto en tus llamadas.")
 animar()
 root.mainloop()

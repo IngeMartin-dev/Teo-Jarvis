@@ -674,6 +674,14 @@ class Gestor:
         # Durante una llamada en curso, lo que se oye es la conversación (la otra persona por los parlantes): no son órdenes.
         if self.estado in ("jarvis", "usuario") and not con_wake:
             return True
+        # Modo estricto: ni «contesta» ni «rechaza» valen sin la palabra clave (podrías estar diciéndoselo a otra persona).
+        if not con_wake and not _cfg("CONVERSACION_CONTINUA", False):
+            try:
+                import voice
+                if not voice.armado():
+                    return False          # voice.py lo ignora por no empezar con «Jarvis»
+            except Exception:
+                return False
         try:
             respuesta = self.manejar_texto(texto)
         except Exception as e:
