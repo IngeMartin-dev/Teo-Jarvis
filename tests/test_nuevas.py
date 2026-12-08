@@ -3,7 +3,7 @@ import io, json, os, struct, sys, threading, time, types, unittest, wave
 from unittest import mock
 
 sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.dirname(__import__("os").path.abspath(__file__))))
-import audio_dispositivos, brain, busqueda_web, captura_llamada, config, conversacion_llamada, energia, instalador, llamadas, notificaciones, registro, tools, tools_pc, ui_llamadas, vision, voice, whatsapp_lector  # noqa: E402
+import telegram_bot, audio_dispositivos, brain, busqueda_web, captura_llamada, config, conversacion_llamada, energia, instalador, llamadas, notificaciones, registro, tools, tools_pc, ui_llamadas, vision, voice, whatsapp_lector  # noqa: E402
 
 
 def esperar(cond, t=3.0):
@@ -1380,6 +1380,97 @@ class TestBrainYSeleccion(unittest.TestCase):
                 mock.patch.object(brain.memory, "guardar_chat"):
             self.assertEqual(brain.responder("Jarvis contesta"), "Listo, la contesté.")
         self.assertEqual(ui.llamadas, ["aceptar"])
+
+
+class TestTelegramCelular(unittest.TestCase):
+    def hacer(self, chat_id="111", respuesta="hecho", transcribir=None):
+        llam, enviados, avisos = [], [], []
+
+        def api(metodo, **d):
+            llam.append((metodo, d))
+            if metodo == "sendMessage":
+                enviados.append(d["text"])
+            return {"result": []}
+
+        ordenes = []
+        def responder(t):
+            ordenes.append(t)
+            return respuesta
+        bot = telegram_bot.BotTelegram(responder, lambda q, t: avisos.append((q, t)), token="TOK", chat_id=chat_id,
+                                       api=api, transcribir=transcribir, captura=lambda: b"jpg")
+        return bot, ordenes, enviados, llam, avisos
+
+    def msg(self, texto=None, chat="111", quien=None, **extra):
+        m = {"chat": {"id": int(chat)}, "from": {"id": int(quien or chat)}}
+        if texto is not None:
+            m["text"] = texto
+        m.update(extra)
+        return m
+
+    def test_obedece_solo_a_tu_chat(self):
+        bot, ordenes, env, _l, _a = self.hacer()
+        self.assertTrue(bot.atender(self.msg("abre chrome")))
+        self.assertEqual(ordenes, ["abre chrome"])
+        self.assertEqual(env, ["hecho"])
+        for extraño in (self.msg("apaga el pc", chat="999"), self.msg("apaga el pc", chat="111", quien="999")):
+            self.assertFalse(bot.atender(extraño))
+        self.assertEqual(ordenes, ["abre chrome"])          # nada más se ejecutó
+        self.assertEqual(env, ["hecho"])                    # y a los extraños no se les responde
+
+    def test_sin_chat_id_no_obedece_y_avisa_tu_id_una_vez(self):
+        bot, ordenes, env, _l, avisos = self.hacer(chat_id="")
+        self.assertFalse(bot.atender(self.msg("hola", chat="555")))
+        self.assertFalse(bot.atender(self.msg("hola otra vez", chat="555")))
+        self.assertEqual(ordenes, [])
+        self.assertEqual(env, [])
+        self.assertEqual(len(avisos), 1)
+        self.assertIn("TELEGRAM_CHAT_ID=555", avisos[0][1])
+
+    def test_nota_de_voz(self):
+        bot, ordenes, env, _l, _a = self.hacer(transcribir=lambda v: "abre la calculadora")
+        bot.atender(self.msg(voice={"file_id": "x"}))
+        self.assertEqual(ordenes, ["abre la calculadora"])
+        self.assertIn("Entendí: «abre la calculadora»", env[0])
+
+    def test_nota_de_voz_ininteligible(self):
+        bot, ordenes, env, _l, _a = self.hacer(transcribir=lambda v: "")
+        bot.atender(self.msg(voice={"file_id": "x"}))
+        self.assertEqual(ordenes, [])
+        self.assertIn("No te entendí", env[0])
+
+    def test_captura_y_ayuda(self):
+        bot, ordenes, env, llam, _a = self.hacer()
+        bot.atender(self.msg("/captura"))
+        self.assertIn("sendPhoto", [m for m, _d in llam])
+        bot.atender(self.msg("/ayuda"))
+        self.assertEqual(ordenes, [])                        # los comandos no pasan por el modelo
+
+    def test_mensaje_largo_se_parte(self):
+        bot, _o, env, _l, _a = self.hacer(respuesta="línea\n" * 2000)
+        bot.atender(self.msg("lista"))
+        self.assertGreater(len(env), 1)
+        self.assertTrue(all(len(t) <= 4096 for t in env))
+
+    def test_error_no_filtra_el_token(self):
+        def mal(t):
+            raise RuntimeError("https://api.telegram.org/botTOK/secreto")
+        bot, _o, env, _l, _a = self.hacer()
+        bot.responder = mal
+        bot.atender(self.msg("hola"))
+        self.assertTrue(env and "TOK" not in env[-1])
+
+    def test_descarta_pendientes_al_arrancar(self):
+        bot, ordenes, _e, llam, _a = self.hacer()
+        bot._api_fn = lambda m, **d: {"result": [{"update_id": 7}, {"update_id": 9}]}
+        bot._descartar_pendientes()
+        self.assertEqual(bot._offset, 10)
+        self.assertEqual(ordenes, [])
+
+    def test_sin_token_no_arranca(self):
+        with mock.patch.object(config, "TELEGRAM_BOT_TOKEN", ""):
+            self.assertIsNone(telegram_bot.iniciar(lambda t: ""))
+        with mock.patch.object(config, "TELEGRAM_BOT_TOKEN", "x"), mock.patch.object(config, "TELEGRAM_CONTROL", False):
+            self.assertIsNone(telegram_bot.iniciar(lambda t: ""))
 
 
 class TestPalabraClave(unittest.TestCase):

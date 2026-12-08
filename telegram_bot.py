@@ -1,0 +1,198 @@
+"""Jarvis en el celular: le escribes (o le mandas una nota de voz) por Telegram y él lo hace en tu PC.
+
+Reutiliza el mismo bot de los avisos (TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID en .env). Seguridad:
+- Solo obedece al chat TELEGRAM_CHAT_ID (el tuyo). Cualquier otro se ignora sin responder.
+- Al arrancar descarta los mensajes viejos pendientes, para no ejecutar órdenes de hace horas.
+- Solo sale a internet a api.telegram.org (sondeo largo): no abre puertos en tu PC ni en tu router.
+Notas de voz: necesitan ffmpeg instalado (winget install Gyan.FFmpeg). Sin ffmpeg, Jarvis te lo dice y sigues con texto.
+Comandos: /captura (te manda una foto de tu pantalla), /ayuda.
+"""
+import io, os, subprocess, tempfile, threading, time
+import requests
+import config
+
+_LIMITE = 4000   # Telegram admite 4096 caracteres por mensaje
+
+
+def _trozos(texto: str, n: int = _LIMITE):
+    texto = texto or ""
+    while len(texto) > n:
+        corte = texto.rfind("\n", 0, n)
+        corte = corte if corte > n // 2 else n
+        yield texto[:corte]
+        texto = texto[corte:].lstrip("\n")
+    if texto.strip():
+        yield texto
+
+
+class BotTelegram:
+    def __init__(self, responder, escribir=lambda quien, texto: None, token=None, chat_id=None,
+                 api=None, transcribir=None, captura=None):
+        self.responder = responder                       # brain.responder
+        self.escribir = escribir                         # al chat de la ventana de Jarvis (registro de lo pedido desde el celular)
+        self.token = token if token is not None else getattr(config, "TELEGRAM_BOT_TOKEN", "")
+        self.chat_id = str(chat_id if chat_id is not None else getattr(config, "TELEGRAM_CHAT_ID", "")).strip()
+        self._api_fn = api                               # para pruebas
+        self._transcribir = transcribir or self._transcribir_voz
+        self._captura = captura or self._tomar_captura
+        self._offset = None
+        self._parar = threading.Event()
+        self._lock = threading.Lock()                    # una orden a la vez, como cuando hablas
+        self._avisado = set()
+
+    # ---------- Telegram ----------
+    def _api(self, metodo: str, timeout: int = 15, **datos):
+        if self._api_fn:
+            return self._api_fn(metodo, **datos)
+        r = requests.post(f"https://api.telegram.org/bot{self.token}/{metodo}", json=datos, timeout=timeout)
+        r.raise_for_status()
+        return r.json()
+
+    def _enviar(self, texto: str):
+        for t in _trozos(texto):
+            self._api("sendMessage", chat_id=self.chat_id, text=t)
+
+    def _autorizado(self, msg: dict) -> bool:
+        if not self.chat_id:
+            return False
+        chat = str((msg.get("chat") or {}).get("id", ""))
+        quien = str((msg.get("from") or {}).get("id", ""))
+        return chat == self.chat_id and quien == self.chat_id   # chat privado contigo; no vale un grupo
+
+    # ---------- mensajes ----------
+    def atender(self, msg: dict):
+        """Procesa un mensaje de Telegram. Devuelve True si lo atendió."""
+        if not self._autorizado(msg):
+            chat = (msg.get("chat") or {}).get("id")
+            if not self.chat_id and chat not in self._avisado:
+                self._avisado.add(chat)
+                self.escribir("Jarvis", f"Alguien escribió al bot desde el chat {chat}. Si eres tú, pon TELEGRAM_CHAT_ID={chat} "
+                                        "en .env y reinicia Jarvis.")
+            return False
+        texto = (msg.get("text") or "").strip()
+        try:
+            if msg.get("voice") or msg.get("audio"):
+                self._api("sendChatAction", chat_id=self.chat_id, action="typing")
+                texto = self._transcribir(msg.get("voice") or msg.get("audio"))
+                if not texto:
+                    self._enviar("No te entendí la nota de voz. Intenta de nuevo o escríbelo.")
+                    return True
+                self._enviar(f"Entendí: «{texto}»")
+            if not texto:
+                return False
+            if texto.lower().split("@")[0] in ("/start", "/ayuda", "/help"):
+                self._enviar("Soy Jarvis. Escríbeme lo que quieras que haga en tu PC o mándame una nota de voz. "
+                             "/captura te manda una foto de tu pantalla.")
+                return True
+            if texto.lower().split("@")[0] in ("/captura", "captura", "captura de pantalla"):
+                self._enviar_captura()
+                return True
+            self._api("sendChatAction", chat_id=self.chat_id, action="typing")
+            self.escribir("Tú (celular)", texto)
+            with self._lock:
+                salida = self.responder(texto)
+            self.escribir("Jarvis", salida)
+            self._enviar(salida or "Listo.")
+        except Exception as e:
+            try:
+                self._enviar(f"Algo falló: {type(e).__name__}")   # sin str(e): podría traer la URL con el token
+            except Exception:
+                pass
+        return True
+
+    def _enviar_captura(self):
+        datos = self._captura()
+        if not datos:
+            self._enviar("No pude tomar la captura de pantalla.")
+            return
+        if self._api_fn:
+            self._api("sendPhoto", chat_id=self.chat_id, foto=len(datos))
+            return
+        r = requests.post(f"https://api.telegram.org/bot{self.token}/sendPhoto", timeout=30,
+                          data={"chat_id": self.chat_id}, files={"photo": ("pantalla.jpg", datos, "image/jpeg")})
+        r.raise_for_status()
+
+    @staticmethod
+    def _tomar_captura():
+        try:
+            from PIL import ImageGrab
+            img = ImageGrab.grab(all_screens=True)
+            img.thumbnail((1920, 1920))
+            b = io.BytesIO()
+            img.convert("RGB").save(b, format="JPEG", quality=80)
+            return b.getvalue()
+        except Exception:
+            return None
+
+    def _transcribir_voz(self, archivo: dict) -> str:
+        """Descarga la nota de voz (OGG/Opus), la pasa a WAV con ffmpeg y la transcribe con el mismo reconocedor de la voz."""
+        try:
+            info = self._api("getFile", file_id=archivo["file_id"])["result"]
+            r = requests.get(f"https://api.telegram.org/file/bot{self.token}/{info['file_path']}", timeout=30)
+            r.raise_for_status()
+            with tempfile.TemporaryDirectory() as d:
+                ogg, wav = os.path.join(d, "n.ogg"), os.path.join(d, "n.wav")
+                with open(ogg, "wb") as f:
+                    f.write(r.content)
+                try:
+                    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", ogg, "-ar", "16000", "-ac", "1", wav],
+                                   check=True, timeout=60)
+                except FileNotFoundError:
+                    self._enviar("Para entender notas de voz instala ffmpeg: winget install Gyan.FFmpeg (y reinicia Jarvis). "
+                                 "Mientras tanto, escríbeme.")
+                    return ""
+                import speech_recognition as sr
+                rec = sr.Recognizer()
+                with sr.AudioFile(wav) as fuente:
+                    audio = rec.record(fuente)
+                return rec.recognize_google(audio, language=config.LANG).strip()
+        except Exception:
+            return ""
+
+    # ---------- bucle ----------
+    def _sondear(self):
+        datos = {"timeout": 25, "allowed_updates": ["message"]}
+        if self._offset is not None:
+            datos["offset"] = self._offset
+        res = self._api("getUpdates", timeout=40, **datos)
+        for u in res.get("result", []):
+            self._offset = u["update_id"] + 1
+            if u.get("message"):
+                threading.Thread(target=self.atender, args=(u["message"],), daemon=True).start()
+
+    def _descartar_pendientes(self):
+        """Ignora todo lo que llegó mientras Jarvis estaba apagado."""
+        try:
+            res = self._api("getUpdates", offset=-1, timeout=10)
+            r = res.get("result", [])
+            if r:
+                self._offset = r[-1]["update_id"] + 1
+        except Exception:
+            pass
+
+    def correr(self):
+        self._descartar_pendientes()
+        espera = 2
+        while not self._parar.is_set():
+            try:
+                self._sondear()
+                espera = 2
+            except Exception:
+                self._parar.wait(espera)
+                espera = min(espera * 2, 60)
+
+    def parar(self):
+        self._parar.set()
+
+
+def disponible() -> bool:
+    return bool(getattr(config, "TELEGRAM_CONTROL", True) and getattr(config, "TELEGRAM_BOT_TOKEN", ""))
+
+
+def iniciar(responder, escribir=lambda q, t: None):
+    """Arranca el control por celular en un hilo. Devuelve el bot, o None si no hay token de Telegram."""
+    if not disponible():
+        return None
+    bot = BotTelegram(responder, escribir)
+    threading.Thread(target=bot.correr, daemon=True, name="telegram-jarvis").start()
+    return bot

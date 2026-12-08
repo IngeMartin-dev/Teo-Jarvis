@@ -148,6 +148,7 @@ NTFY_TOPIC = os.getenv("NTFY_TOPIC", "")                    # ntfy.sh: sin cuent
 NTFY_SERVER = os.getenv("NTFY_SERVER", "https://ntfy.sh")
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")    # Telegram: bot de @BotFather
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
+TELEGRAM_CONTROL = True    # con el bot de Telegram configurado, también le das órdenes a Jarvis desde el celular (telegram_bot.py). False = solo avisos
 
 # --- Clic por visión (tools_pc.clic_visual) ---
 # Si lo que pides tocar coincide con esto, Jarvis pide tu «sí» antes de hacer clic.

@@ -295,6 +295,8 @@ tray = pystray.Icon("Jarvis", icono(), "Jarvis", menu)
 
 voice.on_estado = set_estado
 gestor_llamadas = llamadas.iniciar(escribir=escribir)   # vigila llamadas de WhatsApp (ver README: «Llamadas de WhatsApp»)
+import telegram_bot
+bot_celular = telegram_bot.iniciar(brain.responder, escribir)   # órdenes desde el celular por Telegram
 threading.Thread(target=tray.run, daemon=True).start()
 threading.Thread(target=voice.escuchar_en_bucle, args=(procesar, lambda: activo),
                  kwargs={"atajo": gestor_llamadas.atajo_voz}, daemon=True).start()

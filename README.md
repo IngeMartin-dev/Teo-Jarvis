@@ -89,6 +89,15 @@ Con el entorno activo: `python -m pip install -r requirements.txt` (agrega `soun
 - Suspender usa la API de Windows; si tu PC no suspende, revisa que la suspensión esté activa en Configuración → Energía.
 - Apagar el permiso: `PERMISOS = {"energia": False}`.
 
+## Jarvis en el celular (Telegram)
+Le escribes o le mandas una **nota de voz** al bot y Jarvis lo hace en tu PC (el PC tiene que estar encendido con Jarvis abierto). Usa el mismo bot de los avisos y no abre puertos: solo consulta a Telegram.
+1. En Telegram habla con **@BotFather** → `/newbot` → copia el token a `TELEGRAM_BOT_TOKEN` en `.env`.
+2. Abre tu bot y escríbele «hola». Arranca Jarvis: en su ventana de chat aparecerá «Alguien escribió al bot desde el chat 123456789…». Pon ese número en `TELEGRAM_CHAT_ID` en `.env` y reinicia Jarvis.
+3. Listo: escríbele «abre Chrome», «¿qué hora es?», «llama a mami»… También `/captura` (te manda una foto de tu pantalla) y `/ayuda`.
+- **Seguridad:** solo obedece a tu chat privado; a cualquier otro lo ignora sin responder. Al arrancar descarta los mensajes viejos pendientes. No compartas el token del bot: quien lo tenga puede leer los mensajes que le mandes (pero no ejecutar nada en tu PC, porque las órdenes solo se aceptan de tu chat).
+- **Notas de voz:** necesitan ffmpeg (`winget install Gyan.FFmpeg`). Sin él te lo dice y sigues con texto.
+- Para solo recibir avisos, sin órdenes: `TELEGRAM_CONTROL = False` en `config_local.py`.
+
 ## Pendiente
 - Canva: requiere su API (Canva Connect) y es más complejo; por ahora Jarvis puede abrir Canva en el navegador.
 
