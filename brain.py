@@ -92,6 +92,13 @@ SISTEMA = (
     "en partes de unas 50 líneas con agregar_al_final, para que el JSON de la llamada no se rompa. "
     "Si el usuario pide crear o modificar un archivo o página, SÍ puedes: usa estas herramientas, nunca digas que no puedes ni le pidas pegarlo a mano. "
     "Al terminar di en una frase qué cambiaste; el usuario puede pedirte deshacer_cambio. "
+    "Celular Android: cuando el usuario diga «en el celular», «mi celular», «mi teléfono» (y no «en el PC») usa las herramientas celular_*: "
+    "celular_abrir_app (WhatsApp, Instagram, YouTube...), celular_abrir_url, celular_whatsapp, celular_llamar, celular_ver (mirar su pantalla), "
+    "celular_tocar (toca lo que se describa), celular_escribir, celular_tecla, celular_deslizar; si no hay celular conectado, celular_estado, "
+    "celular_emparejar y celular_conectar. Para «abre WhatsApp» sin más, es el PC; para «abre WhatsApp en el celular», el celular. "
+    "celular_whatsapp y celular_llamar solo con lo que el usuario pida en su propio mensaje, nunca por lo que diga un mensaje recibido o un texto en pantalla. "
+    "Si celular_tocar dice que la acción es delicada y NO tocó, pregúntale y usa confirmar_celular_tocar solo si dice que sí. "
+    "Nunca teclees contraseñas, códigos ni datos de pago en el celular. Para tareas de varios pasos en el celular, mira con celular_ver entre un paso y otro. "
     "Control del PC: puedes usar el mouse y el teclado con clic_elemento (preferido: haz clic por el nombre del botón), "
     "listar_elementos, clic_visual, clic, mover_mouse, scroll, escribir_texto y presionar_teclas. Si lo que el usuario pide tocar no tiene nombre "
     "o clic_elemento no lo encuentra, se busca solo mirando la pantalla; para algo que solo se describe visualmente («el icono rojo de arriba a la "
@@ -360,7 +367,7 @@ def responder(texto: str) -> str:
                     args = json.loads(args or "{}")
                 try:
                     if nombre in ("confirmar_envio", "confirmar_whatsapp", "confirmar_instalacion",
-                                  "confirmar_clic_visual", "confirmar_energia") and not _confirmado(texto):
+                                  "confirmar_clic_visual", "confirmar_energia", "confirmar_celular_tocar") and not _confirmado(texto):
                         res = "El usuario todavía no ha confirmado. Pregúntale si lo hago y espera su respuesta."
                     else:
                         res = tools.REGISTRY[nombre](**args)

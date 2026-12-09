@@ -91,7 +91,7 @@ def extraer_json(texto: str):
 
 
 PROMPT_UBICAR = (
-    "Eres un localizador de elementos en capturas de pantalla de Windows. Busca este elemento: «{descripcion}».\n"
+    "Eres un localizador de elementos en capturas de pantalla de {dispositivo}. Busca este elemento: «{descripcion}».\n"
     "Responde SOLO con un JSON, sin texto extra:\n"
     '{{"encontrado": true, "x": <0-1000>, "y": <0-1000>, "que_es": "<qué es lo que ves, máximo 6 palabras>"}}\n'
     "x e y son el CENTRO del elemento en milésimas del ancho y del alto de la imagen: x=0 es el borde izquierdo, "
@@ -101,9 +101,9 @@ PROMPT_UBICAR = (
 )
 
 
-def ubicar(imagen_b64: str, descripcion: str):
+def ubicar(imagen_b64: str, descripcion: str, dispositivo: str = "Windows"):
     """Devuelve (x, y, que_es) con x e y entre 0 y 1000, o (None, None, motivo) si no lo encontró."""
-    texto = preguntar(imagen_b64, PROMPT_UBICAR.format(descripcion=descripcion.replace("«", "").replace("»", "")))
+    texto = preguntar(imagen_b64, PROMPT_UBICAR.format(descripcion=descripcion.replace("«", "").replace("»", ""), dispositivo=dispositivo))
     dato = extraer_json(texto)
     if not dato or not dato.get("encontrado"):
         motivo = str((dato or {}).get("motivo") or "el modelo no lo vio con claridad")[:120]

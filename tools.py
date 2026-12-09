@@ -421,6 +421,11 @@ import tools_pc
 TOOLS_SPEC += tools_pc.SPEC
 REGISTRY.update(tools_pc.REGISTRY)
 
+# ---------- Celular Android (por ADB) ----------
+import tools_celular
+TOOLS_SPEC += tools_celular.SPEC
+REGISTRY.update(tools_celular.REGISTRY)
+
 # ---------- Programar y modificar código (VS Code) ----------
 import tools_codigo
 TOOLS_SPEC += tools_codigo.SPEC
@@ -495,6 +500,9 @@ _GRUPOS = [
     (("mensajes", "sin leer", "me escribió", "me escribio", "me escribieron", "qué me dijo", "que me dijo", "chats",
       "resúmeme", "resumeme"),
      {"leer_whatsapp"}),
+    (("celular", "teléfono", "telefono", "móvil", "movil", "android", "mi cel", "en el cel"),
+     {"celular_estado", "celular_conectar", "celular_emparejar", "celular_abrir_app", "celular_abrir_url", "celular_whatsapp",
+      "celular_llamar", "celular_ver", "celular_tocar", "celular_escribir", "celular_tecla", "celular_deslizar"}),
     (("mouse", "ratón", "raton", "clic", "click", "haz clic", "teclado", "escribe", "teclea", "tecla", "scroll",
       "desplaza", "botón", "boton", "pulsa", "presiona", "controla", "pestaña", "ventana", "cursor",
       "icono", "ícono", "dale", "toca", "donde dice", "ve a "),
@@ -556,4 +564,6 @@ def seleccionar(texto: str, contexto: str = "") -> list:
         nombres |= {"confirmar_instalacion", "cancelar_instalacion"}
     if tools_pc._clic_pendiente:     # hay un clic delicado esperando confirmación
         nombres |= {"confirmar_clic_visual"}
+    if tools_celular._pendiente:     # hay un toque delicado en el celular esperando confirmación
+        nombres |= {"confirmar_celular_tocar"}
     return [f for f in TOOLS_SPEC if f["function"]["name"] in nombres]

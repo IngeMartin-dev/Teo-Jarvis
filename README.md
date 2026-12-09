@@ -89,6 +89,17 @@ Con el entorno activo: `python -m pip install -r requirements.txt` (agrega `soun
 - Suspender usa la API de Windows; si tu PC no suspende, revisa que la suspensión esté activa en Configuración → Energía.
 - Apagar el permiso: `PERMISOS = {"energia": False}`.
 
+## Jarvis maneja tu celular (Android)
+Dile «Jarvis, abre WhatsApp **en el celular**» (con «en el celular» o «mi celular»; sin eso, es el PC). Funciona desde el micrófono del PC **y desde Telegram** cuando estés fuera, mientras el PC esté encendido con Jarvis abierto y el celular conectado a él (USB, o Wi-Fi en la misma red).
+**Qué hace:** abrir cualquier app, abrir enlaces, mandar WhatsApp, llamar, «toca el botón de enviar» (mira la pantalla del celular con visión), escribir, deslizar, botones (inicio, atrás, recientes, volumen, bloquear), contarte qué hay en pantalla («qué hay en mi celular») y `/celular` en Telegram te manda una foto de su pantalla. Tareas de varios pasos las hace paso a paso mirando la pantalla entre uno y otro.
+**Preparación (una sola vez):**
+1. En el PC: `winget install Google.PlatformTools` y reinicia Jarvis.
+2. En el celular: Ajustes → Acerca del teléfono → toca 7 veces «Número de compilación» → Opciones de desarrollador → activa **Depuración USB** (y **Depuración inalámbrica** si quieres Wi-Fi).
+3. Por USB: conéctalo, en el celular toca «Permitir» (marca «Siempre»). Listo: «Jarvis, estado del celular».
+4. Por Wi-Fi: en «Depuración inalámbrica» → «Vincular dispositivo con código» y dile «Jarvis, empareja el celular 192.168.1.20:41234 código 123456»; luego «Jarvis, conecta el celular 192.168.1.20:37215» (la dirección de la pantalla principal de Depuración inalámbrica).
+- **Límites:** Android no deja escribir tildes ni ñ por ADB (las quita y te lo dice); apps con pantalla protegida (bancos, algunas) salen en negro y Jarvis no las ve; si el celular está bloqueado, desbloquéalo tú (Jarvis no teclea PIN ni contraseñas). Fuera de casa necesitas que el celular y el PC estén en la misma red (o una VPN como Tailscale).
+- **Seguridad:** no hay consola libre: cada orden al celular se arma con datos validados y entrecomillados. Los toques de pagar, comprar, eliminar, etc. piden tu «sí». WhatsApp y llamadas solo con lo que tú pidas, nunca por lo que diga un mensaje o un texto en pantalla. Apágalo con `PERMISOS = {"celular": False}` en `config_local.py`. Si adb no se encuentra solo: `ADB_RUTA = r"C:\ruta\adb.exe"`.
+
 ## Jarvis en el celular (Telegram)
 Le escribes o le mandas una **nota de voz** al bot y Jarvis lo hace en tu PC (el PC tiene que estar encendido con Jarvis abierto). Usa el mismo bot de los avisos y no abre puertos: solo consulta a Telegram.
 1. En Telegram habla con **@BotFather** → `/newbot` → copia el token a `TELEGRAM_BOT_TOKEN` en `.env`.

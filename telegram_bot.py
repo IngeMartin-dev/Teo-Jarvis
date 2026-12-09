@@ -5,7 +5,7 @@ Reutiliza el mismo bot de los avisos (TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID en .
 - Al arrancar descarta los mensajes viejos pendientes, para no ejecutar órdenes de hace horas.
 - Solo sale a internet a api.telegram.org (sondeo largo): no abre puertos en tu PC ni en tu router.
 Notas de voz: necesitan ffmpeg instalado (winget install Gyan.FFmpeg). Sin ffmpeg, Jarvis te lo dice y sigues con texto.
-Comandos: /captura (te manda una foto de tu pantalla), /ayuda.
+Comandos: /captura (foto de la pantalla del PC), /celular (foto de la pantalla del celular), /ayuda.
 """
 import io, os, subprocess, tempfile, threading, time
 import requests
@@ -82,10 +82,13 @@ class BotTelegram:
                 return False
             if texto.lower().split("@")[0] in ("/start", "/ayuda", "/help"):
                 self._enviar("Soy Jarvis. Escríbeme lo que quieras que haga en tu PC o mándame una nota de voz. "
-                             "/captura te manda una foto de tu pantalla.")
+                             "/captura te manda una foto de la pantalla del PC y /celular la del celular.")
                 return True
             if texto.lower().split("@")[0] in ("/captura", "captura", "captura de pantalla"):
                 self._enviar_captura()
+                return True
+            if texto.lower().split("@")[0] == "/celular":
+                self._enviar_captura(self._captura_celular, "No pude capturar el celular: ¿está conectado por ADB? (dime «estado del celular»)")
                 return True
             self._api("sendChatAction", chat_id=self.chat_id, action="typing")
             self.escribir("Tú (celular)", texto)
@@ -100,10 +103,10 @@ class BotTelegram:
                 pass
         return True
 
-    def _enviar_captura(self):
-        datos = self._captura()
+    def _enviar_captura(self, fuente=None, error="No pude tomar la captura de pantalla."):
+        datos = (fuente or self._captura)()
         if not datos:
-            self._enviar("No pude tomar la captura de pantalla.")
+            self._enviar(error)
             return
         if self._api_fn:
             self._api("sendPhoto", chat_id=self.chat_id, foto=len(datos))
@@ -111,6 +114,11 @@ class BotTelegram:
         r = requests.post(f"https://api.telegram.org/bot{self.token}/sendPhoto", timeout=30,
                           data={"chat_id": self.chat_id}, files={"photo": ("pantalla.jpg", datos, "image/jpeg")})
         r.raise_for_status()
+
+    @staticmethod
+    def _captura_celular():
+        import tools_celular
+        return tools_celular.captura_jpeg()
 
     @staticmethod
     def _tomar_captura():

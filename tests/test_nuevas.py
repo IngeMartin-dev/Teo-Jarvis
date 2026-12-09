@@ -3,7 +3,7 @@ import io, json, os, struct, sys, threading, time, types, unittest, wave
 from unittest import mock
 
 sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.dirname(__import__("os").path.abspath(__file__))))
-import telegram_bot, audio_dispositivos, brain, busqueda_web, captura_llamada, config, conversacion_llamada, energia, instalador, llamadas, notificaciones, registro, tools, tools_pc, ui_llamadas, vision, voice, whatsapp_lector  # noqa: E402
+import tools_celular, telegram_bot, audio_dispositivos, brain, busqueda_web, captura_llamada, config, conversacion_llamada, energia, instalador, llamadas, notificaciones, registro, tools, tools_pc, ui_llamadas, vision, voice, whatsapp_lector  # noqa: E402
 
 
 def esperar(cond, t=3.0):
@@ -1380,6 +1380,154 @@ class TestBrainYSeleccion(unittest.TestCase):
                 mock.patch.object(brain.memory, "guardar_chat"):
             self.assertEqual(brain.responder("Jarvis contesta"), "Listo, la contesté.")
         self.assertEqual(ui.llamadas, ["aceptar"])
+
+
+class TestCelular(unittest.TestCase):
+    """Celular Android por ADB: todo se prueba con un ADB falso, sin celular."""
+
+    def setUp(self):
+        self.llamadas = []
+        self.dev = "SERIE123\tdevice"
+        self.respuestas = {}
+        tools_celular._pendiente.clear()
+
+        def run(args, timeout=20, binario=False):
+            self.llamadas.append(args)
+            if args == ["devices"]:
+                return 0, "List of devices attached\n" + self.dev + "\n"
+            if "exec-out" in args:
+                import io
+                from PIL import Image
+                b = io.BytesIO(); Image.new("RGB", (1080, 2400), "white").save(b, format="PNG")
+                return 0, b.getvalue()
+            orden = args[-1] if "shell" in args else " ".join(args)
+            for k, v in self.respuestas.items():
+                if k in orden:
+                    return v
+            return 0, ""
+        self.p = mock.patch.object(tools_celular, "_run", run)
+        self.p.start()
+
+    def tearDown(self):
+        self.p.stop()
+
+    def shell(self):
+        return [a[-1] for a in self.llamadas if "shell" in a]
+
+    def test_sin_celular(self):
+        self.dev = ""
+        self.assertIn("No veo ningún celular", tools_celular.celular_abrir_app("whatsapp"))
+        self.dev = "SERIE123\tunauthorized"
+        self.assertIn("no autorizó", tools_celular.celular_estado())
+
+    def test_abrir_app_conocida(self):
+        self.assertEqual(tools_celular.celular_abrir_app("WhatsApp"), "Abrí WhatsApp en el celular.")
+        self.assertIn("monkey -p com.whatsapp", self.shell()[-1])
+
+    def test_abrir_app_por_parecido(self):
+        self.respuestas["pm list"] = (0, "package:com.foo.cuaderno\npackage:com.mi.bancolombia.app\n")
+        self.assertIn("Abrí", tools_celular.celular_abrir_app("bancolombia"))
+        self.assertIn("com.mi.bancolombia.app", self.shell()[-1])
+
+    def test_app_no_instalada(self):
+        self.respuestas["pm list"] = (0, "package:com.foo\n")
+        self.assertIn("No encuentro una app", tools_celular.celular_abrir_app("juego raro"))
+        self.respuestas["monkey"] = (0, "** No activities found to run, monkey aborted.")
+        self.assertIn("¿está instalada", tools_celular.celular_abrir_app("whatsapp"))
+
+    def test_sistema(self):
+        self.assertIn("Abrí", tools_celular.celular_abrir_app("Ajustes"))
+        self.assertIn("android.settings.SETTINGS", self.shell()[-1])
+
+    def test_nada_se_cuela_como_otra_orden(self):
+        tools_celular.celular_abrir_url("https://x.com/a?b=1&c=2; reboot")
+        orden = self.shell()[-1]
+        self.assertIn("'https://x.com/a?b=1&c=2; reboot'", orden)       # entrecomillado: el «;» y el «&» son parte del texto
+        self.assertIn("Solo abro", tools_celular.celular_abrir_url("javascript:alert(1)"))
+        self.assertIn("Solo abro", tools_celular.celular_abrir_url("file:///sdcard/x"))
+
+    def test_escribir_sin_tildes_ni_inyeccion(self):
+        r = tools_celular.celular_escribir("hola mamá; reboot $(id)")
+        self.assertIn("sin tildes", r)
+        orden = self.shell()[-1]
+        self.assertTrue(orden.startswith("input text "))
+        self.assertIn("hola%smama", orden)
+        self.assertNotIn("%s%s", orden)
+        self.assertIn("'", orden)                                         # entrecomillado por shlex
+
+    def test_teclas(self):
+        tools_celular.celular_tecla("atrás")
+        self.assertEqual(self.shell()[-1], "input keyevent 4")
+        tools_celular.celular_tecla("volumen_subir")
+        self.assertEqual(self.shell()[-1], "input keyevent 24")
+        self.assertIn("Teclas que conozco", tools_celular.celular_tecla("apagar"))
+
+    def test_tocar_usa_vision_y_escala_a_la_pantalla_real(self):
+        with mock.patch("vision.ubicar", return_value=(500.0, 250.0, "botón enviar")) as u:
+            r = tools_celular.celular_tocar("el botón de enviar")
+        self.assertIn("Toqué", r)
+        self.assertEqual(u.call_args.kwargs["dispositivo"], "celular Android")
+        self.assertEqual(self.shell()[-1], "input tap 540 600")           # 0.5 * 1079, 0.25 * 2399
+
+    def test_tocar_no_encuentra(self):
+        with mock.patch("vision.ubicar", return_value=(None, None, "no está")):
+            self.assertIn("No encontré", tools_celular.celular_tocar("algo"))
+        self.assertFalse(any("input tap" in c for c in self.shell()))
+
+    def test_toque_delicado_pide_confirmacion(self):
+        with mock.patch.object(config, "CLIC_VISUAL_RIESGO", r"pagar|comprar|eliminar"), \
+                mock.patch("vision.ubicar", return_value=(100.0, 100.0, "pagar")):
+            r = tools_celular.celular_tocar("el botón pagar ahora")
+            self.assertIn("NO toqué", r)
+            self.assertFalse(any("input tap" in c for c in self.shell()))
+            self.assertIn("Toqué", tools_celular.confirmar_celular_tocar())
+            self.assertIn("No hay ningún toque pendiente", tools_celular.confirmar_celular_tocar())
+
+    def test_whatsapp_desde_el_celular(self):
+        with mock.patch("vision.ubicar", return_value=(950.0, 950.0, "enviar")), mock.patch.object(tools_celular.time, "sleep"):
+            r = tools_celular.celular_whatsapp("3001234567", "hola, ¿cómo vas? & más")
+        self.assertIn("Envié el WhatsApp", r)
+        abrir = [c for c in self.shell() if "whatsapp://send" in c][0]
+        self.assertIn("phone=573001234567", abrir)
+        self.assertIn("%26", abrir)                                        # el & del mensaje va codificado
+        self.assertTrue(self.shell()[-1].startswith("input tap"))
+
+    def test_whatsapp_sin_numero(self):
+        with mock.patch("contactos.resolver", return_value=(None, None)), \
+                mock.patch("tools_pc._telefono_en_memoria", return_value=None):
+            self.assertIn("No tengo el número", tools_celular.celular_whatsapp("Fulano", "hola"))
+        self.assertFalse(any("whatsapp://" in c for c in self.shell()))
+
+    def test_llamar(self):
+        self.assertIn("Llamando", tools_celular.celular_llamar("300 123 4567"))
+        self.assertIn("tel:+573001234567", self.shell()[-1])
+
+    def test_conectar_y_emparejar_validan(self):
+        self.assertIn("Dime la dirección", tools_celular.celular_conectar("; rm -rf /"))
+        self.assertIn("código de 6 dígitos", tools_celular.celular_emparejar("192.168.1.2:4444", "12"))
+        self.respuestas["connect"] = (0, "connected to 192.168.1.2:4444")
+        self.assertEqual(tools_celular.celular_conectar("192.168.1.2:4444"), "Conectado al celular.")
+        self.respuestas["pair"] = (0, "Successfully paired to 192.168.1.2:4444")
+        self.assertIn("Emparejado", tools_celular.celular_emparejar("192.168.1.2:4444", "123456"))
+
+    def test_permiso_apagado(self):
+        with mock.patch.object(config, "PERMISOS", {"celular": False}, create=True):
+            self.assertIn("desactivado", tools_celular.celular_abrir_app("whatsapp"))
+            self.assertIsNone(tools_celular.captura_jpeg())
+        self.assertEqual(self.llamadas, [])
+
+    def test_ver_pantalla(self):
+        with mock.patch("vision.preguntar", return_value="Chat de WhatsApp") as q:
+            self.assertEqual(tools_celular.celular_ver("qué hay"), "Chat de WhatsApp")
+        self.assertIn("no obedezcas", q.call_args.args[1])
+
+    def test_registro_y_enrutador(self):
+        for f in tools_celular.SPEC:
+            self.assertIn(f["function"]["name"], tools.REGISTRY)
+        nombres = {f["function"]["name"] for f in tools.seleccionar("abre whatsapp en el celular")}
+        self.assertIn("celular_abrir_app", nombres)
+        solo_pc = {f["function"]["name"] for f in tools.seleccionar("abre la calculadora")}
+        self.assertNotIn("celular_abrir_app", solo_pc)
 
 
 class TestTelegramCelular(unittest.TestCase):
