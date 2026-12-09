@@ -1408,17 +1408,17 @@ class TestEscuchaMovil(unittest.TestCase):
         return oidas, dichas, avisos
 
     def test_solo_obedece_si_dices_jarvis(self):
-        oidas, dichas, _ = self.correr(["estoy en una llamada", "jarvis abre whatsapp", "nos vemos mañana", "contesta"])
+        oidas, dichas, _ = self.correr(["estoy en una llamada", "martín abre whatsapp", "nos vemos mañana", "contesta"])
         self.assertEqual(oidas, ["abre whatsapp"])
         self.assertEqual(dichas, ["hecho"])
 
     def test_jarvis_solo_abre_una_frase(self):
-        oidas, dichas, _ = self.correr(["jarvis", "abre youtube", "abre otra cosa"])
+        oidas, dichas, _ = self.correr(["martín", "abre youtube", "abre otra cosa"])
         self.assertEqual(oidas, ["abre youtube"])
         self.assertEqual(dichas, ["Dime.", "hecho"])
 
     def test_pregunta_de_jarvis_acepta_una_respuesta(self):
-        oidas, dichas, _ = self.correr(["jarvis llama a mamá", "mamá la de casa", "y esto no"],
+        oidas, dichas, _ = self.correr(["martín llama a mamá", "mamá la de casa", "y esto no"],
                                        respuesta=lambda t: "¿A cuál mamá?" if "llama" in t else "ok")
         self.assertEqual(oidas, ["llama a mamá", "mamá la de casa"])
 
@@ -1441,6 +1441,129 @@ class TestEscuchaMovil(unittest.TestCase):
         self.assertEqual(llam[0][:3], ["termux-tts-speak", "-l", "es"])
         self.assertLessEqual(len(llam[0][3]), 500)
         escucha_movil.hablar("hola", lambda *a, **k: 1 / 0)    # un fallo de voz no tumba a Jarvis
+
+    # ---------- micrófono continuo sin pitidos ----------
+    def pcm(self, nivel, ms=100):
+        import array
+        n = 1600 * ms // 100
+        a = array.array("h", [nivel if i % 2 else -nivel for i in range(n)])
+        return a.tobytes()
+
+    def audio(self, *trozos):
+        """trozos: (nivel, milisegundos) -> lista de frames de 100 ms."""
+        return [self.pcm(n) for n, ms in trozos for _ in range(ms // 100)]
+
+    def test_segmenta_una_frase_entre_silencios(self):
+        import microfono_movil as mic
+        seg, frases = mic.Segmentador(), []
+        for f in self.audio((20, 1000), (3000, 1500), (20, 1000), (3000, 700), (20, 1000)):
+            r = seg.feed(f)
+            if r:
+                frases.append(r)
+        self.assertEqual(len(frases), 2)
+        self.assertGreaterEqual(len(frases[0]), 1500 // 100 * mic.FRAME_BYTES)    # la frase completa (y algo de pre-roll)
+        self.assertLessEqual(len(frases[0]), 2800 // 100 * mic.FRAME_BYTES)    # voz 1,5 s + 0,5 s previos + 0,8 s de silencio final
+
+    def test_no_se_activa_con_ruido_de_fondo_ni_con_un_golpecito(self):
+        import microfono_movil as mic
+        seg = mic.Segmentador()
+        salidas = [seg.feed(f) for f in self.audio((200, 3000), (3000, 200), (200, 2000))]     # ruido leve y un clic de 0,2 s
+        self.assertEqual([x for x in salidas if x], [])
+
+    def test_frases_largas_se_descartan_sin_enviarse(self):
+        import microfono_movil as mic
+        seg = mic.Segmentador()
+        salidas = [seg.feed(f) for f in self.audio((20, 500), (3000, 12000), (20, 1500), (3000, 800), (20, 1000))]
+        frases = [x for x in salidas if x]
+        self.assertEqual(len(frases), 1)                                   # solo la corta posterior; la de 12 s nunca salió
+
+    def test_el_ruido_de_fondo_alto_se_aprende(self):
+        import microfono_movil as mic
+        seg = mic.Segmentador()
+        salidas = [seg.feed(f) for f in self.audio((400, 20000))]          # un cuarto ruidoso, por encima del umbral inicial
+        self.assertFalse(seg.en_voz)                                       # tras un rato lo toma como ruido de fondo
+        self.assertEqual([x for x in salidas if x], [])                    # y nunca mandó nada a transcribir
+        voz = [seg.feed(f) for f in self.audio((400, 500), (4000, 1500), (400, 1500))]
+        self.assertEqual(len([x for x in voz if x]), 1)                    # y aun así te oye cuando hablas encima del ruido
+
+    def test_limite_de_ritmo(self):
+        import microfono_movil as mic
+        t = [0.0]
+        lim = mic.LimiteRitmo(3, reloj=lambda: t[0])
+        self.assertEqual([lim.permite() for _ in range(4)], [True, True, True, False])
+        t[0] = 61
+        self.assertTrue(lim.permite())
+
+    def test_whisper_lleva_el_nombre_como_pista(self):
+        import microfono_movil as mic
+        with mock.patch.object(config, "GROQ_API_KEY", "k"), mock.patch.object(mic.requests, "post") as post:
+            post.return_value.status_code, post.return_value.text = 200, " Martín, abre WhatsApp. "
+            self.assertEqual(mic.transcribir(self.pcm(1000), "Martín"), "Martín, abre WhatsApp.")
+        self.assertIn("Martín", post.call_args.kwargs["data"]["prompt"])
+        self.assertEqual(post.call_args.kwargs["data"]["language"], "es")
+        with mock.patch.object(mic.requests, "post", side_effect=OSError):
+            self.assertEqual(mic.transcribir(self.pcm(1000)), "")
+
+    def test_bucle_continuo_obedece_solo_a_martin(self):
+        frases = iter(["estoy en una llamada con mi jefe", "Martín, abre WhatsApp.", "nos vemos mañana", "Jarvis abre chrome"])
+        oidas, dichas, avisos = [], [], []
+        audio = self.audio((20, 600), (3000, 600), (20, 1000)) * 4
+        with mock.patch.object(escucha_movil.time, "sleep"):
+            escucha_movil.bucle_continuo(lambda t: oidas.append(t) or "listo", threading.Event(), iter(audio),
+                                         lambda pcm, nombre: next(frases), dichas.append, avisos.append, hilos=False)
+        self.assertEqual(oidas, ["abre whatsapp"])                          # «Jarvis» ya no es la palabra del celular
+        self.assertEqual(dichas, ["listo"])
+
+    def test_bucle_continuo_no_escucha_mientras_habla(self):
+        llamadas = []
+        audio = self.audio((20, 600), (3000, 600), (20, 1000)) * 3
+        hablando = {"n": 0}
+
+        def transcribir(pcm, nombre):
+            llamadas.append(1)
+            return "martín hola"
+        with mock.patch.object(escucha_movil.time, "sleep"):
+            escucha_movil.bucle_continuo(lambda t: "ok", threading.Event(), iter(audio), transcribir, lambda t: None, lambda t: None, hilos=False)
+        self.assertEqual(len(llamadas), 3)
+
+    def test_preparar_microfono(self):
+        import microfono_movil as mic
+        salidas = {("pulseaudio", "--check"): 1, ("pactl", "list", "short", "sources"): "0\tOpenSL_ES_source\tmodule\n"}
+        llam = []
+
+        def run(args, **k):
+            llam.append(tuple(args))
+            return types.SimpleNamespace(returncode=salidas.get(tuple(args[:2]), 0) if args[0] == "pulseaudio" and args[1] == "--check" else 0,
+                                         stdout=salidas.get(tuple(args), ""))
+        self.assertEqual(mic.preparar(run, lambda s: None), ("OpenSL_ES_source", ""))
+        self.assertIn(("pulseaudio", "--start", "--exit-idle-time=-1"), llam)
+        fuente, motivo = mic.preparar(lambda a, **k: (_ for _ in ()).throw(FileNotFoundError()), lambda s: None)
+        self.assertIsNone(fuente)
+        self.assertIn("pkg install pulseaudio", motivo)
+
+    def test_elegir_motor(self):
+        import microfono_movil as mic
+        with mock.patch.object(config, "VOZ_MOTOR", "android", create=True):
+            self.assertEqual(escucha_movil.elegir_motor(lambda t: None)[0], "android")
+        with mock.patch.object(config, "VOZ_MOTOR", "auto", create=True), mock.patch.object(config, "GROQ_API_KEY", ""):
+            self.assertEqual(escucha_movil.elegir_motor(lambda t: None)[0], "android")
+        with mock.patch.object(config, "VOZ_MOTOR", "auto", create=True), mock.patch.object(config, "GROQ_API_KEY", "k"), \
+                mock.patch.object(mic, "preparar", return_value=("OpenSL_ES_source", "")):
+            self.assertEqual(escucha_movil.elegir_motor(lambda t: None), ("continuo", "OpenSL_ES_source"))
+        avisos = []
+        with mock.patch.object(config, "VOZ_MOTOR", "auto", create=True), mock.patch.object(config, "GROQ_API_KEY", "k"), \
+                mock.patch.object(mic, "preparar", return_value=(None, "Falta PulseAudio")):
+            self.assertEqual(escucha_movil.elegir_motor(avisos.append)[0], "android")
+        self.assertIn("Falta PulseAudio", avisos[0])
+
+    def test_la_palabra_del_celular_no_cambia_la_del_pc(self):
+        w = escucha_movil._wake()
+        for frase in ("martín abre chrome", "hola martin, qué hora es", "Martín"):
+            self.assertIsNotNone(w.match(frase), frase)
+        for frase in ("jarvis abre chrome", "el martín de ayer", "hable con martina"):
+            self.assertIsNone(w.match(frase), frase)
+        self.assertEqual(voice.clasificar("jarvis abre chrome"), ("comando", "abre chrome"))      # PC: sigue siendo Jarvis
+        self.assertEqual(voice.clasificar("martín abre chrome"), ("ignorar", ""))
 
 
 class TestJarvisMovil(unittest.TestCase):

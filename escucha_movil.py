@@ -1,4 +1,4 @@
-"""Escucha continua en el celular (Termux): dices «Jarvis, ...» y Jarvis Móvil lo hace y te contesta HABLANDO.
+"""Escucha continua en el celular (Termux): dices «Martín, ...» y Jarvis Móvil lo hace y te contesta HABLANDO.
 
 Usa el reconocimiento de voz de Android a través de Termux:API (`termux-speech-to-text`) y la voz del celular
 (`termux-tts-speak`). Mismas reglas que en el PC: cada orden debe empezar con «Jarvis»; lo que no la lleve se ignora
@@ -7,11 +7,21 @@ Necesita: la app **Termux:API** (F-Droid) con permiso de micrófono, `pkg instal
 `termux-wake-lock`. Límites de Android: suena un pitido corto en cada ciclo, gasta batería, y durante una llamada
 o si otra app usa el micrófono no escucha (así no se mete en tus llamadas).
 """
-import subprocess, time
+import re, subprocess, threading, time
 
+import config
 import voice
 
 _PAUSA = 0.5
+
+
+def _wake():
+    """Palabra clave del celular («Martín»); el PC sigue con la suya."""
+    return re.compile(config.WAKE_REGEX_MOVIL, re.I)
+
+
+def _limpio(texto: str) -> str:
+    return " ".join((texto or "").lower().split())
 
 
 def escuchar_una_vez(run=subprocess.run, timeout: int = 25) -> str:
@@ -52,9 +62,9 @@ def bucle(responder, parar, escuchar=escuchar_una_vez, decir=hablar, avisar=prin
             continue
         errores = 0
         estaba_armado = voice.armado()
-        accion, comando = voice.clasificar(texto, False, estaba_armado)
-        avisar(f"[oí] «{texto}» -> " + {"ignorar": "ignorado (no empezó con «Jarvis»)", "fin": "despedida",
-                                       "solo_clave": "solo «Jarvis»", "comando": "orden"}[accion])
+        accion, comando = voice.clasificar(texto, False, estaba_armado, _wake())
+        avisar(f"[oí] «{texto}» -> " + {"ignorar": f"ignorado (no empezó con «{config.NOMBRE_MOVIL}»)", "fin": "despedida",
+                                       "solo_clave": f"solo «{config.NOMBRE_MOVIL}»", "comando": "orden"}[accion])
         if accion == "ignorar":
             continue                                              # no empezó con «Jarvis»: no era para él
         voice.desarmar()
@@ -68,3 +78,78 @@ def bucle(responder, parar, escuchar=escuchar_una_vez, decir=hablar, avisar=prin
             decir(salida)
             if salida.rstrip().endswith("?"):
                 voice.armar()                                     # te hizo una pregunta: aceptas una respuesta sin «Jarvis»
+
+
+def _atender(texto, responder, decir, avisar):
+    """Decide qué hacer con una frase ya transcrita (misma lógica que el motor de Android)."""
+    texto = _limpio(texto)
+    if not texto:
+        return
+    estaba_armado = voice.armado()
+    accion, comando = voice.clasificar(texto, False, estaba_armado, _wake())
+    avisar(f"[oí] «{texto}» -> " + {"ignorar": f"ignorado (no empezó con «{config.NOMBRE_MOVIL}»)", "fin": "despedida",
+                                   "solo_clave": f"solo «{config.NOMBRE_MOVIL}»", "comando": "orden"}[accion])
+    if accion == "ignorar":
+        return
+    voice.desarmar()
+    if accion == "fin":
+        decir("Aquí estaré cuando me necesites.")
+    elif accion == "solo_clave":
+        decir("Dime.")
+        voice.armar()
+    else:
+        salida = responder(comando)
+        decir(salida)
+        if salida.rstrip().endswith("?"):
+            voice.armar()
+
+
+def bucle_continuo(responder, parar, audio, transcribir, decir=hablar, avisar=print, hilos=True):
+    """Micrófono abierto sin pitidos: `audio` entrega trozos de 100 ms; cuando hay una frase corta la transcribe y,
+    si empieza con la palabra clave, la ejecuta. Mientras Jarvis procesa y habla no escucha (para no oírse a sí mismo)."""
+    import microfono_movil as mic
+    seg, limite, ocupado = mic.Segmentador(), mic.LimiteRitmo(), threading.Event()
+
+    def trabajar(pcm):
+        try:
+            _atender(transcribir(pcm, config.NOMBRE_MOVIL), responder, decir, avisar)
+        except Exception as e:
+            avisar(f"[mic] error: {type(e).__name__}")
+        finally:
+            if hilos:
+                time.sleep(0.6)                 # deja pasar el eco de su propia voz
+            ocupado.clear()
+
+    for frame in audio:
+        if parar.is_set():
+            break
+        if ocupado.is_set():
+            seg.reiniciar()
+            continue
+        pcm = seg.feed(frame)
+        if pcm is None:
+            continue
+        if not limite.permite():
+            avisar("[mic] demasiadas frases por minuto; espero un momento para cuidar el cupo gratis.")
+            continue
+        ocupado.set()
+        if hilos:
+            threading.Thread(target=trabajar, args=(pcm,), daemon=True).start()
+        else:
+            trabajar(pcm)
+
+
+def elegir_motor(avisar=print):
+    """«continuo» (sin pitidos, PulseAudio + Whisper de Groq) o «android» (reconocedor de Android, con pitido)."""
+    motor = getattr(config, "VOZ_MOTOR", "auto")
+    if motor == "android":
+        return "android", None
+    if not config.GROQ_API_KEY:
+        avisar("El micrófono sin pitidos necesita GROQ_API_KEY en .env; uso el reconocedor de Android (con pitido).")
+        return "android", None
+    import microfono_movil as mic
+    fuente, motivo = mic.preparar()
+    if fuente:
+        return "continuo", fuente
+    avisar(f"{motivo} Uso el reconocedor de Android (con pitido).")
+    return "android", None

@@ -1,0 +1,156 @@
+"""Micrófono continuo SIN pitidos para Jarvis Móvil (Termux).
+
+En vez del reconocedor de Android (que pita cada vez que empieza a escuchar), el micrófono queda abierto de forma
+continua con PulseAudio (`pkg install pulseaudio`) y Jarvis detecta solo cuándo hay voz: cuando hablas, guarda ese
+fragmento; cuando te callas (0,8 s), lo manda a transcribir con Whisper de Groq (gratis); si no hay voz, no hace nada.
+Sin pitidos y sin cortar palabras. Privacidad: lo que se oiga como voz de menos de 8 s se manda a Groq para saber si
+empieza con la palabra clave; los fragmentos largos (conversaciones) se descartan SIN enviarlos.
+"""
+import array, collections, io, math, subprocess, threading, time, wave
+from collections import deque
+
+import requests
+
+import config
+
+RATE = 16000
+FRAME_MS = 100
+FRAME_BYTES = RATE * 2 * FRAME_MS // 1000      # 3200 bytes = 100 ms de audio de 16 bits mono
+FUENTE = "OpenSL_ES_source"
+
+
+def rms(frame: bytes) -> float:
+    """Volumen (raíz cuadrática media) de un fragmento de audio s16le."""
+    n = len(frame) // 2
+    if n == 0:
+        return 0.0
+    a = array.array("h")
+    a.frombytes(frame[:n * 2])
+    return math.sqrt(sum(x * x for x in a) / n)
+
+
+class Segmentador:
+    """Corta el audio continuo en frases: empieza cuando sube el volumen sobre el ruido de fondo y termina tras un silencio."""
+
+    def __init__(self, umbral_min=None, silencio_fin_ms=800, max_ms=None, min_ms=400, preroll_ms=500, factor=2.5):
+        self.umbral_min = umbral_min if umbral_min is not None else getattr(config, "VOZ_UMBRAL", 350)
+        self.max_ms = max_ms if max_ms is not None else int(getattr(config, "VOZ_MAX_SEG", 8) * 1000)
+        self.silencio_fin_ms, self.min_ms, self.factor = silencio_fin_ms, min_ms, factor
+        self.preroll = deque(maxlen=max(1, preroll_ms // FRAME_MS))
+        self.floor = 150.0                      # ruido de fondo estimado; se ajusta solo
+        self.reiniciar()
+
+    def reiniciar(self):
+        self.en_voz = False
+        self.ignorando = False                  # frase demasiado larga: se descarta hasta que haya silencio
+        self.buf = bytearray()
+        self.frames = 0
+        self.sil = 0
+        self.preroll.clear()
+
+    def feed(self, frame: bytes):
+        """Recibe 100 ms de audio. Devuelve los bytes de una frase completa, o None."""
+        nivel = rms(frame)
+        voz = nivel >= max(self.umbral_min, self.floor * self.factor)
+        if not self.en_voz:
+            if voz:
+                self.en_voz, self.buf, self.frames, self.sil = True, bytearray(b"".join(self.preroll)), 1, 0
+                self.buf += frame
+                self.preroll.clear()
+            else:
+                self.floor = min(2000.0, 0.95 * self.floor + 0.05 * nivel)   # sigue el ruido de fondo
+                self.preroll.append(frame)
+            return None
+        self.frames += 1
+        self.sil = 0 if voz else self.sil + 1
+        if not self.ignorando:
+            self.buf += frame
+            if self.frames * FRAME_MS > self.max_ms:        # demasiado larga: no es una orden, es una conversación
+                self.ignorando, self.buf = True, bytearray()
+        else:
+            # Si «habla» tanto rato puede ser ruido constante (un ventilador, la calle): aprende ese nivel como fondo,
+            # con tope para no dejar de oírte después de una charla larga.
+            self.floor = min(1000.0, 0.9 * self.floor + 0.1 * nivel)
+        if self.sil * FRAME_MS >= self.silencio_fin_ms:
+            util = (self.frames - self.sil) * FRAME_MS
+            seg = bytes(self.buf) if not self.ignorando and util >= self.min_ms else None
+            self.reiniciar()
+            return seg
+        return None
+
+
+class LimiteRitmo:
+    """Máximo de transcripciones por minuto (para no gastar de golpe el cupo gratis de Groq)."""
+
+    def __init__(self, por_minuto=15, reloj=time.time):
+        self.por_minuto, self.reloj, self.t = por_minuto, reloj, collections.deque()
+
+    def permite(self) -> bool:
+        ahora = self.reloj()
+        while self.t and ahora - self.t[0] > 60:
+            self.t.popleft()
+        if len(self.t) >= self.por_minuto:
+            return False
+        self.t.append(ahora)
+        return True
+
+
+def a_wav(pcm: bytes) -> bytes:
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(pcm)
+    return b.getvalue()
+
+
+def transcribir(pcm: bytes, nombre: str = "Martín") -> str:
+    """Whisper de Groq. El nombre va como pista para que oiga bien la palabra clave. '' si falla."""
+    try:
+        r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions", timeout=30,
+                          headers={"Authorization": f"Bearer {config.GROQ_API_KEY}"},
+                          data={"model": "whisper-large-v3-turbo", "language": "es", "response_format": "text",
+                                "temperature": "0", "prompt": f"{nombre}, abre WhatsApp. {nombre}, llama a mamá."},
+                          files={"file": ("voz.wav", a_wav(pcm), "audio/wav")})
+        return r.text.strip() if r.status_code == 200 else ""
+    except Exception:
+        return ""
+
+
+def preparar(run=subprocess.run, espera=time.sleep):
+    """Deja PulseAudio con el micrófono listo. Devuelve (fuente, '') o (None, motivo)."""
+    def r(*a):
+        return run(list(a), capture_output=True, text=True, timeout=20)
+    try:
+        if r("pulseaudio", "--check").returncode != 0:
+            r("pulseaudio", "--start", "--exit-idle-time=-1")
+            espera(1.5)
+        fuentes = r("pactl", "list", "short", "sources").stdout or ""
+        if FUENTE not in fuentes:
+            r("pactl", "load-module", "module-sles-source")
+            fuentes = r("pactl", "list", "short", "sources").stdout or ""
+    except FileNotFoundError:
+        return None, "Falta PulseAudio: escribe `pkg install pulseaudio` en Termux."
+    except Exception as e:
+        return None, f"No pude preparar el micrófono ({type(e).__name__})."
+    if FUENTE not in fuentes:
+        return None, "Este celular no dejó abrir el micrófono con PulseAudio."
+    return FUENTE, ""
+
+
+def frames(parar, fuente=FUENTE, popen=subprocess.Popen):
+    """Audio del micrófono en trozos de 100 ms, hasta que `parar` se active."""
+    p = popen(["parec", f"--device={fuente}", "--format=s16le", f"--rate={RATE}", "--channels=1", "--latency-msec=50"],
+              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        while not parar.is_set():
+            datos = p.stdout.read(FRAME_BYTES)
+            if len(datos) < FRAME_BYTES:
+                break
+            yield datos
+    finally:
+        try:
+            p.terminate()
+        except Exception:
+            pass

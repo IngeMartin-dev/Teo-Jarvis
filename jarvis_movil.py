@@ -17,7 +17,7 @@ import tools_celular
 MAX_VUELTAS = 8
 
 PROMPT = (
-    "Eres Jarvis Móvil, el asistente personal del usuario. Corres DENTRO de su celular Android y lo manejas con las herramientas "
+    "Eres Martín, el asistente personal del usuario (te llamas igual que él: te dice «Martín» para llamarte). Corres DENTRO de su celular Android y lo manejas con las herramientas "
     "celular_*: celular_abrir_app, celular_abrir_url, celular_whatsapp, celular_llamar, celular_ver (mirar la pantalla), celular_tocar, "
     "celular_escribir, celular_tecla, celular_deslizar, celular_estado. Responde en español, corto y claro. "
     "Usa las herramientas de verdad y nunca digas que hiciste algo si la herramienta no lo confirmó; si falla, dilo. "
@@ -162,18 +162,25 @@ def main():
     except Exception:
         print("No pude entrar a Telegram: revisa TELEGRAM_BOT_TOKEN en .env y tu internet.", flush=True)
     estado = tools_celular.celular_estado()
-    print("Jarvis Móvil listo.", estado, flush=True)
+    print(f"{config.NOMBRE_MOVIL} listo.", estado, flush=True)
     if config.TELEGRAM_CHAT_ID:
         try:
-            bot._enviar("Jarvis Móvil listo en tu celular. " + estado)
+            bot._enviar(f"{config.NOMBRE_MOVIL} listo en tu celular. " + estado)
         except Exception:
             pass
     parar = threading.Event()
     threading.Thread(target=_vigilar_conexion, args=(parar,), daemon=True).start()
     if getattr(config, "VOZ_MOVIL", True):
         import escucha_movil
-        threading.Thread(target=escucha_movil.bucle, args=(jarvis.responder, parar), daemon=True, name="escucha-movil").start()
-        print("Escucha por voz activa: di «Jarvis, ...».", flush=True)
+        motor, fuente = escucha_movil.elegir_motor()
+        if motor == "continuo":
+            import microfono_movil as mic
+            threading.Thread(target=lambda: escucha_movil.bucle_continuo(jarvis.responder, parar, mic.frames(parar, fuente), mic.transcribir),
+                             daemon=True, name="escucha-movil").start()
+            print(f"Escucha por voz activa (sin pitidos): di «{config.NOMBRE_MOVIL}, ...».", flush=True)
+        else:
+            threading.Thread(target=escucha_movil.bucle, args=(jarvis.responder, parar), daemon=True, name="escucha-movil").start()
+            print(f"Escucha por voz activa (con pitido de Android): di «{config.NOMBRE_MOVIL}, ...».", flush=True)
     try:
         bot.correr()
     except KeyboardInterrupt:

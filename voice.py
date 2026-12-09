@@ -276,10 +276,11 @@ def armado() -> bool:
     return time.time() < _armado_hasta
 
 
-def clasificar(texto: str, conversando_: bool = False, armado_: bool = False):
+def clasificar(texto: str, conversando_: bool = False, armado_: bool = False, wake=None):
     """Decide qué hacer con una frase oída. Devuelve (accion, comando):
-    «ignorar» (no se dirigía a Jarvis), «fin» (despedida), «solo_clave» (dijo solo «Jarvis») o «comando» (+ la orden)."""
-    m = _WAKE.match(texto)
+    «ignorar» (no se dirigía a Jarvis), «fin» (despedida), «solo_clave» (dijo solo «Jarvis») o «comando» (+ la orden).
+    `wake`: otra palabra clave (expresión regular compilada), por ejemplo la del celular."""
+    m = (wake or _WAKE).match(texto)
     if config.CONVERSACION_CONTINUA and conversando_:
         if _es_fin(texto):
             return "fin", ""

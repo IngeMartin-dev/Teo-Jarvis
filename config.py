@@ -148,6 +148,12 @@ NTFY_TOPIC = os.getenv("NTFY_TOPIC", "")                    # ntfy.sh: sin cuent
 NTFY_SERVER = os.getenv("NTFY_SERVER", "https://ntfy.sh")
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")    # Telegram: bot de @BotFather
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
+# Palabra clave SOLO del celular (jarvis_movil.py); el PC sigue con WAKE_REGEX. Whisper entiende bien «Martín».
+WAKE_REGEX_MOVIL = r"^\W*(?:(?:hola|oye|ey|hey|ok|okay)\W+)?mart[ií]n\b\W*"
+NOMBRE_MOVIL = "Martín"
+VOZ_MOTOR = "auto"         # celular: "auto" (micrófono continuo sin pitidos si se puede), "continuo" o "android" (reconocedor de Android, con pitido)
+VOZ_UMBRAL = 350           # celular: volumen mínimo para considerar que hablas (sube si lo activa el ruido, baja si no te oye)
+VOZ_MAX_SEG = 8            # celular: frases de más de estos segundos se descartan sin enviarlas (no son órdenes)
 VOZ_MOVIL = True           # Jarvis Móvil (jarvis_movil.py): escucha por voz «Jarvis, ...» y contesta hablando (necesita Termux:API). False = solo Telegram
 ADB_RUTA = ""            # ruta de adb.exe si no lo encuentra solo (celular Android, tools_celular.py)
 CELULAR_SERIAL = ""       # si tienes varios celulares conectados, el serial del que Jarvis maneja

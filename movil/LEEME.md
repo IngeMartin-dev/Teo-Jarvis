@@ -26,15 +26,23 @@ manda WhatsApp, llama, toca cosas mirando la pantalla, escribe y desliza. Usa un
    (Si aún no pusiste `TELEGRAM_CHAT_ID`, escríbele «hola» a tu bot: en Termux aparece tu número; ponlo en `.env`, detén con CTRL+C y arranca de nuevo.)
    Te llega a Telegram «Jarvis Móvil listo en tu celular». Escríbele «abre WhatsApp» o «qué hay en mi celular».
 
-## Hablarle por voz (siempre escuchando)
-Con `VOZ_MOVIL = True` (viene activado) Jarvis Móvil escucha todo el tiempo: dices **«Jarvis, abre WhatsApp»** y lo hace y te contesta **hablando**.
-Mismas reglas que en el PC: **cada orden debe empezar con «Jarvis»**; lo que no la lleve se ignora (así no se mete en tus charlas). Única excepción, una frase: si dices solo «Jarvis» (responde «Dime») o si él te hace una pregunta.
-Para que funcione hace falta, además:
-1. Instalar desde F-Droid la app **Termux:API** (distinta de Termux) y abrirla una vez.
-2. Ajustes → Aplicaciones → Termux:API → Permisos → **Micrófono: permitir**. (Termux también: Micrófono permitido.)
-3. Haber ejecutado `pkg install termux-api` (el instalador ya lo hace).
-**Límites de Android (no de Jarvis):** suena un pitido corto en cada ciclo de escucha; gasta bastante batería; si hay una llamada o otra app usando el micrófono, no escucha (y por eso no se mete en tus llamadas); con la pantalla apagada algunos celulares cortan el micrófono a las apps en segundo plano. Si te molesta el pitido o la batería, pon `VOZ_MOVIL = False` en `config_local.py` y usa las notas de voz de Telegram.
-Esto es experimental: no lo he podido probar en un celular real.
+## Hablarle por voz (siempre escuchando, sin pitidos)
+En el celular la palabra clave es **«Martín»** (en el PC sigue siendo «Jarvis»): dices **«Martín, abre WhatsApp»** y lo hace y te contesta **hablando**.
+- El micrófono queda abierto de forma continua. Cuando hablas se activa; cuando te callas (0,8 s) manda esa frase a transcribir; sin voz no hace nada. **No hay pitido.**
+- **Cada orden debe empezar con «Martín»**; lo demás se ignora. Excepción de una frase: si dices solo «Martín» (responde «Dime») o si él te hace una pregunta.
+- Se cambia el nombre en `config_local.py`: `WAKE_REGEX_MOVIL = r"^\W*(?:(?:hola|oye)\W+)?mart[ií]n\b\W*"` y `NOMBRE_MOVIL = "Martín"`.
+
+**Hace falta (una sola vez):**
+1. `pkg install pulseaudio` (el instalador nuevo ya lo trae).
+2. Permiso de **Micrófono** para Termux (Ajustes → Aplicaciones → Termux → Permisos).
+3. La app **Termux:API** (para que te conteste hablando) y `GROQ_API_KEY` en `.env` (para entenderte).
+4. **Borrar `config_local.py`** si lo creaste con `VOZ_MOVIL = False`.
+
+Al arrancar debe decir **«Escucha por voz activa (sin pitidos)»**. Si no puede abrir el micrófono con PulseAudio, te lo dice y usa el reconocedor de Android (con pitido). Para elegir tú: `VOZ_MOTOR = "continuo"` o `"android"`.
+Termux muestra cada frase que oye: `[oí] «martín abre whatsapp» -> orden`; así ves si te oye bien.
+
+**Privacidad y cupo:** las frases cortas (menos de 8 s) que Jarvis oye como voz se mandan a Groq para saber si empiezan por «Martín»; las largas (conversaciones) se descartan **sin enviarse**. Máximo 15 por minuto para cuidar el cupo gratis. Ajustes: `VOZ_UMBRAL` (sube si lo activa el ruido, baja si no te oye) y `VOZ_MAX_SEG`.
+**Límites:** con mucho ruido de fondo puede oírte peor; mientras Jarvis procesa y habla no escucha; si hay una llamada o otra app usando el micrófono, puede no oírte. Es experimental: no lo he podido probar en un celular real.
 
 ## Uso diario
 - Termux tiene que quedar abierto (el `termux-wake-lock` evita que Android lo duerma). En Ajustes → Batería → Termux → **Sin restricciones**.
