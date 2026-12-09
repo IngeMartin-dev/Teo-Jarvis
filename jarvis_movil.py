@@ -166,6 +166,10 @@ def main():
             pass
     parar = threading.Event()
     threading.Thread(target=_vigilar_conexion, args=(parar,), daemon=True).start()
+    if getattr(config, "VOZ_MOVIL", True):
+        import escucha_movil
+        threading.Thread(target=escucha_movil.bucle, args=(jarvis.responder, parar), daemon=True, name="escucha-movil").start()
+        print("Escucha por voz activa: di «Jarvis, ...».", flush=True)
     try:
         bot.correr()
     except KeyboardInterrupt:

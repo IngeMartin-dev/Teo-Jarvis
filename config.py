@@ -148,6 +148,7 @@ NTFY_TOPIC = os.getenv("NTFY_TOPIC", "")                    # ntfy.sh: sin cuent
 NTFY_SERVER = os.getenv("NTFY_SERVER", "https://ntfy.sh")
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")    # Telegram: bot de @BotFather
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
+VOZ_MOVIL = True           # Jarvis Móvil (jarvis_movil.py): escucha por voz «Jarvis, ...» y contesta hablando (necesita Termux:API). False = solo Telegram
 ADB_RUTA = ""            # ruta de adb.exe si no lo encuentra solo (celular Android, tools_celular.py)
 CELULAR_SERIAL = ""       # si tienes varios celulares conectados, el serial del que Jarvis maneja
 TELEGRAM_CONTROL = True    # con el bot de Telegram configurado, también le das órdenes a Jarvis desde el celular (telegram_bot.py). False = solo avisos

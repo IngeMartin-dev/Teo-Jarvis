@@ -26,6 +26,16 @@ manda WhatsApp, llama, toca cosas mirando la pantalla, escribe y desliza. Usa un
    (Si aún no pusiste `TELEGRAM_CHAT_ID`, escríbele «hola» a tu bot: en Termux aparece tu número; ponlo en `.env`, detén con CTRL+C y arranca de nuevo.)
    Te llega a Telegram «Jarvis Móvil listo en tu celular». Escríbele «abre WhatsApp» o «qué hay en mi celular».
 
+## Hablarle por voz (siempre escuchando)
+Con `VOZ_MOVIL = True` (viene activado) Jarvis Móvil escucha todo el tiempo: dices **«Jarvis, abre WhatsApp»** y lo hace y te contesta **hablando**.
+Mismas reglas que en el PC: **cada orden debe empezar con «Jarvis»**; lo que no la lleve se ignora (así no se mete en tus charlas). Única excepción, una frase: si dices solo «Jarvis» (responde «Dime») o si él te hace una pregunta.
+Para que funcione hace falta, además:
+1. Instalar desde F-Droid la app **Termux:API** (distinta de Termux) y abrirla una vez.
+2. Ajustes → Aplicaciones → Termux:API → Permisos → **Micrófono: permitir**. (Termux también: Micrófono permitido.)
+3. Haber ejecutado `pkg install termux-api` (el instalador ya lo hace).
+**Límites de Android (no de Jarvis):** suena un pitido corto en cada ciclo de escucha; gasta bastante batería; si hay una llamada o otra app usando el micrófono, no escucha (y por eso no se mete en tus llamadas); con la pantalla apagada algunos celulares cortan el micrófono a las apps en segundo plano. Si te molesta el pitido o la batería, pon `VOZ_MOVIL = False` en `config_local.py` y usa las notas de voz de Telegram.
+Esto es experimental: no lo he podido probar en un celular real.
+
 ## Uso diario
 - Termux tiene que quedar abierto (el `termux-wake-lock` evita que Android lo duerma). En Ajustes → Batería → Termux → **Sin restricciones**.
 - Si cambia el puerto de Depuración inalámbrica (al reiniciar el celular o cambiar de Wi-Fi), Jarvis reintenta solo con el último; si no, dile por Telegram «conecta el celular localhost:PUERTO_NUEVO».

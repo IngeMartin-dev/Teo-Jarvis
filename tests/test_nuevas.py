@@ -3,7 +3,7 @@ import io, json, os, struct, sys, threading, time, types, unittest, wave
 from unittest import mock
 
 sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.dirname(__import__("os").path.abspath(__file__))))
-import jarvis_movil, tools_celular, telegram_bot, audio_dispositivos, brain, busqueda_web, captura_llamada, config, conversacion_llamada, energia, instalador, llamadas, notificaciones, registro, tools, tools_pc, ui_llamadas, vision, voice, whatsapp_lector  # noqa: E402
+import escucha_movil, jarvis_movil, tools_celular, telegram_bot, audio_dispositivos, brain, busqueda_web, captura_llamada, config, conversacion_llamada, energia, instalador, llamadas, notificaciones, registro, tools, tools_pc, ui_llamadas, vision, voice, whatsapp_lector  # noqa: E402
 
 
 def esperar(cond, t=3.0):
@@ -1382,6 +1382,67 @@ class TestBrainYSeleccion(unittest.TestCase):
         self.assertEqual(ui.llamadas, ["aceptar"])
 
 
+class TestEscuchaMovil(unittest.TestCase):
+    def setUp(self):
+        voice.desarmar()
+
+    tearDown = setUp
+
+    def correr(self, frases, respuesta=lambda t: "hecho"):
+        it = iter(frases)
+        parar = threading.Event()
+        oidas, dichas, avisos = [], [], []
+
+        def escuchar():
+            try:
+                return next(it)
+            except StopIteration:
+                parar.set()
+                return ""
+
+        def responder(t):
+            oidas.append(t)
+            return respuesta(t)
+        with mock.patch.object(escucha_movil, "_PAUSA", 0):
+            escucha_movil.bucle(responder, parar, escuchar, dichas.append, avisos.append)
+        return oidas, dichas, avisos
+
+    def test_solo_obedece_si_dices_jarvis(self):
+        oidas, dichas, _ = self.correr(["estoy en una llamada", "jarvis abre whatsapp", "nos vemos mañana", "contesta"])
+        self.assertEqual(oidas, ["abre whatsapp"])
+        self.assertEqual(dichas, ["hecho"])
+
+    def test_jarvis_solo_abre_una_frase(self):
+        oidas, dichas, _ = self.correr(["jarvis", "abre youtube", "abre otra cosa"])
+        self.assertEqual(oidas, ["abre youtube"])
+        self.assertEqual(dichas, ["Dime.", "hecho"])
+
+    def test_pregunta_de_jarvis_acepta_una_respuesta(self):
+        oidas, dichas, _ = self.correr(["jarvis llama a mamá", "mamá la de casa", "y esto no"],
+                                       respuesta=lambda t: "¿A cuál mamá?" if "llama" in t else "ok")
+        self.assertEqual(oidas, ["llama a mamá", "mamá la de casa"])
+
+    def test_sin_termux_api_avisa_y_termina(self):
+        def falta():
+            raise FileNotFoundError
+        parar, avisos = threading.Event(), []
+        escucha_movil.bucle(lambda t: "", parar, falta, lambda t: None, avisos.append)
+        self.assertIn("Termux:API", avisos[0])
+
+    def test_lee_la_ultima_linea_del_reconocedor(self):
+        run = lambda *a, **k: types.SimpleNamespace(stdout="jar\nJarvis abre Chrome\n")
+        self.assertEqual(escucha_movil.escuchar_una_vez(run), "jarvis abre chrome")
+        run = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x"))
+        self.assertEqual(escucha_movil.escuchar_una_vez(run), "")
+
+    def test_hablar_corta_y_no_falla(self):
+        llam = []
+        escucha_movil.hablar("hola " * 400, lambda args, **k: llam.append(args))
+        self.assertEqual(llam[0][:3], ["termux-tts-speak", "-l", "es"])
+        self.assertLessEqual(len(llam[0][3]), 500)
+        escucha_movil.hablar("hola", lambda *a, **k: 1 / 0)    # un fallo de voz no tumba a Jarvis
+
+
 class TestJarvisMovil(unittest.TestCase):
     def modelo(self, *respuestas):
         it = iter(respuestas)
@@ -1449,7 +1510,8 @@ class TestJarvisMovil(unittest.TestCase):
     def test_arranca_sin_chat_id_para_poder_descubrirlo(self):
         enviados = []
         with mock.patch.object(config, "TELEGRAM_BOT_TOKEN", "T"), mock.patch.object(config, "TELEGRAM_CHAT_ID", ""), \
-                mock.patch.object(config, "GROQ_API_KEY", "k"), mock.patch.object(tools_celular, "reconectar", return_value=False), \
+                mock.patch.object(config, "GROQ_API_KEY", "k"), mock.patch.object(config, "VOZ_MOVIL", False, create=True), \
+                mock.patch.object(tools_celular, "reconectar", return_value=False), \
                 mock.patch.object(tools_celular, "celular_estado", return_value="Sin celular"), \
                 mock.patch.object(telegram_bot.BotTelegram, "correr", lambda self: enviados.append(self.chat_id)), \
                 mock.patch.object(telegram_bot.BotTelegram, "_enviar", lambda self, t: enviados.append("ENVIO")):
