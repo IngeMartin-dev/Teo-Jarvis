@@ -97,6 +97,7 @@ Dile «Jarvis, abre WhatsApp **en el celular**» (con «en el celular» o «mi c
 2. En el celular: Ajustes → Acerca del teléfono → toca 7 veces «Número de compilación» → Opciones de desarrollador → activa **Depuración USB** (y **Depuración inalámbrica** si quieres Wi-Fi).
 3. Por USB: conéctalo, en el celular toca «Permitir» (marca «Siempre»). Listo: «Jarvis, estado del celular».
 4. Por Wi-Fi: en «Depuración inalámbrica» → «Vincular dispositivo con código» y dile «Jarvis, empareja el celular 192.168.1.20:41234 código 123456»; luego «Jarvis, conecta el celular 192.168.1.20:37215» (la dirección de la pantalla principal de Depuración inalámbrica).
+- **Sin PC y sin cable:** Jarvis también puede correr dentro del celular (Termux): mira [`movil/LEEME.md`](movil/LEEME.md).
 - **Límites:** Android no deja escribir tildes ni ñ por ADB (las quita y te lo dice); apps con pantalla protegida (bancos, algunas) salen en negro y Jarvis no las ve; si el celular está bloqueado, desbloquéalo tú (Jarvis no teclea PIN ni contraseñas). Fuera de casa necesitas que el celular y el PC estén en la misma red (o una VPN como Tailscale).
 - **Seguridad:** no hay consola libre: cada orden al celular se arma con datos validados y entrecomillados. Los toques de pagar, comprar, eliminar, etc. piden tu «sí». WhatsApp y llamadas solo con lo que tú pidas, nunca por lo que diga un mensaje o un texto en pantalla. Apágalo con `PERMISOS = {"celular": False}` en `config_local.py`. Si adb no se encuentra solo: `ADB_RUTA = r"C:\ruta\adb.exe"`.
 

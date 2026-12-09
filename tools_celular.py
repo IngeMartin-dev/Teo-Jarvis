@@ -168,19 +168,50 @@ def celular_estado() -> str:
     return f"Celular conectado ({marca or serie})" + (f", batería {nivel.group(1)} %." if nivel else ".")
 
 
+_DIRECCION = re.compile(r"(\d{1,3}(\.\d{1,3}){3}|localhost):\d{2,5}")
+
+
+def _archivo_direccion() -> Path:
+    return Path(config.DATA_DIR) / "adb_celular.txt"
+
+
+def _guardar_direccion(d: str):
+    try:
+        _archivo_direccion().write_text(d, encoding="utf-8")
+    except OSError:
+        pass
+
+
+def reconectar() -> bool:
+    """Vuelve a conectar a la última dirección que funcionó (la usa Jarvis Móvil si se cae la conexión). True si quedó conectado."""
+    try:
+        d = _archivo_direccion().read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    if not _DIRECCION.fullmatch(d):
+        return False
+    try:
+        _c, out = _run(["connect", d])
+        return "connected" in out.lower() and "cannot" not in out.lower() and "failed" not in out.lower()
+    except Exception:
+        return False
+
+
 def celular_conectar(direccion: str) -> str:
     """Conecta por Wi-Fi: direccion = «192.168.1.20:37215» (la que muestra «Depuración inalámbrica»)."""
     if (m := _permiso()):
         return m
     d = direccion.strip()
-    if not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}:\d{2,5}", d):
+    if not _DIRECCION.fullmatch(d):
         return "Dime la dirección como la muestra el celular en «Depuración inalámbrica», por ejemplo 192.168.1.20:37215."
     try:
         _c, out = _run(["connect", d])
     except FileNotFoundError:
         return _SIN_ADB
-    return "Conectado al celular." if "connected" in out.lower() and "cannot" not in out.lower() and "failed" not in out.lower() \
-        else f"No pude conectar: {out[:150]}"
+    if "connected" in out.lower() and "cannot" not in out.lower() and "failed" not in out.lower():
+        _guardar_direccion(d)
+        return "Conectado al celular."
+    return f"No pude conectar: {out[:150]}"
 
 
 def celular_emparejar(direccion: str, codigo: str) -> str:
@@ -188,7 +219,7 @@ def celular_emparejar(direccion: str, codigo: str) -> str:
     if (m := _permiso()):
         return m
     d, c = direccion.strip(), re.sub(r"\D", "", codigo or "")
-    if not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}:\d{2,5}", d) or len(c) != 6:
+    if not _DIRECCION.fullmatch(d) or len(c) != 6:
         return ("En el celular: Opciones de desarrollador → Depuración inalámbrica → «Vincular dispositivo con código». "
                 "Dime la dirección (IP:puerto) y el código de 6 dígitos que muestra.")
     try:
@@ -255,18 +286,51 @@ def celular_abrir_url(url: str) -> str:
     return "Abrí el enlace en el celular." if c == 0 and "Error" not in out else f"No pude abrir el enlace: {out[:120]}"
 
 
+def _telefono(destino: str):
+    """Número con indicativo de país (solo dígitos) o None si es un nombre. 10 dígitos que empiezan por 3 = Colombia (57)."""
+    d = re.sub(r"[\s\-().]", "", (destino or "").strip())
+    if not re.fullmatch(r"\+?\d{8,15}", d):
+        return None
+    d = d.lstrip("+")
+    return "57" + d if len(d) == 10 and d.startswith("3") else d
+
+
+def _contacto(nombre: str, campo: str):
+    """(valor, error) de contactos.json; (None, None) si no hay contactos (por ejemplo en el celular sin ese archivo)."""
+    try:
+        import contactos
+        return contactos.resolver(nombre, campo)
+    except Exception:
+        return None, None
+
+
+def _telefono_en_memoria(nombre: str):
+    """Número que el usuario le pidió recordar a Jarvis («el número de Mamá es 300 123 4567»)."""
+    try:
+        import memory
+        hechos = memory.hechos()
+    except Exception:
+        return None
+    q = _norm(nombre)
+    for h in hechos if q else []:
+        if q in _norm(h):
+            m = re.search(r"\+?\d[\d\s().-]{7,}\d", h)
+            if m and (t := _telefono(m.group())):
+                return t
+    return None
+
+
 def _numero(destino: str):
     """(número con indicativo, error). Acepta número, o nombre de contactos.json / de la memoria."""
-    import tools_pc, contactos
-    t = tools_pc._telefono(destino)
+    t = _telefono(destino)
     if t:
         return t, None
-    valor, err = contactos.resolver(destino, "whatsapp")
+    valor, err = _contacto(destino, "whatsapp")
     if err:
         return None, err
-    if valor and (t := tools_pc._telefono(valor)):
+    if valor and (t := _telefono(valor)):
         return t, None
-    t = tools_pc._telefono_en_memoria(destino)
+    t = _telefono_en_memoria(destino)
     if t:
         return t, None
     return None, f"No tengo el número de «{destino}». Dímelo o guárdalo con guardar_contacto."
@@ -409,18 +473,17 @@ def celular_llamar(destino: str) -> str:
     """Llama por teléfono (llamada normal del celular) a un contacto de contactos.json o a un número."""
     if (m := _permiso()):
         return m
-    import tools_pc, contactos
     destino = (destino or "").strip()
     if not destino or len(destino) > 60:
         return "Dime a quién llamo."
-    t = tools_pc._telefono(destino)
+    t = _telefono(destino)
     if not t:
-        v, err = contactos.resolver(destino, "telefono")
+        v, err = _contacto(destino, "telefono")
         if not v and not err:
-            v, err = contactos.resolver(destino, "whatsapp")
+            v, err = _contacto(destino, "whatsapp")
         if err:
             return err
-        t = tools_pc._telefono(v or "") or tools_pc._telefono_en_memoria(destino)
+        t = _telefono(v or "") or _telefono_en_memoria(destino)
     if not t:
         return f"No tengo el número de «{destino}». Dímelo o guárdalo con guardar_contacto."
     c, out = _shell("am", "start", "-a", "android.intent.action.CALL", "-d", f"tel:+{t}")

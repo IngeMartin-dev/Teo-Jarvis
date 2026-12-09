@@ -3,7 +3,7 @@ import io, json, os, struct, sys, threading, time, types, unittest, wave
 from unittest import mock
 
 sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.dirname(__import__("os").path.abspath(__file__))))
-import tools_celular, telegram_bot, audio_dispositivos, brain, busqueda_web, captura_llamada, config, conversacion_llamada, energia, instalador, llamadas, notificaciones, registro, tools, tools_pc, ui_llamadas, vision, voice, whatsapp_lector  # noqa: E402
+import jarvis_movil, tools_celular, telegram_bot, audio_dispositivos, brain, busqueda_web, captura_llamada, config, conversacion_llamada, energia, instalador, llamadas, notificaciones, registro, tools, tools_pc, ui_llamadas, vision, voice, whatsapp_lector  # noqa: E402
 
 
 def esperar(cond, t=3.0):
@@ -1382,6 +1382,80 @@ class TestBrainYSeleccion(unittest.TestCase):
         self.assertEqual(ui.llamadas, ["aceptar"])
 
 
+class TestJarvisMovil(unittest.TestCase):
+    def modelo(self, *respuestas):
+        it = iter(respuestas)
+        self.vistos = []
+        def f(mensajes):
+            self.vistos.append(list(mensajes))
+            return next(it)
+        return f
+
+    def llamada(self, nombre, args="{}", id="1"):
+        return {"content": "", "tool_calls": [{"id": id, "function": {"name": nombre, "arguments": args}}]}
+
+    def test_ejecuta_la_herramienta_y_responde(self):
+        with mock.patch.dict(jarvis_movil.HERRAMIENTAS, {"celular_abrir_app": lambda nombre: f"Abrí {nombre} en el celular."}):
+            j = jarvis_movil.Jarvis(self.modelo(self.llamada("celular_abrir_app", '{"nombre": "WhatsApp"}'), {"content": "Listo, abrí WhatsApp."}))
+            self.assertEqual(j.responder("abre whatsapp"), "Listo, abrí WhatsApp.")
+        herramienta = [m for m in self.vistos[1] if m["role"] == "tool"][0]
+        self.assertEqual(herramienta["content"], "Abrí WhatsApp en el celular.")
+
+    def test_herramienta_inexistente_o_con_error(self):
+        j = jarvis_movil.Jarvis(self.modelo(self.llamada("apagar_pc"), {"content": "no pude"}))
+        j.responder("apaga")
+        self.assertIn("No existe la herramienta", [m for m in self.vistos[1] if m["role"] == "tool"][0]["content"])
+        with mock.patch.dict(jarvis_movil.HERRAMIENTAS, {"celular_tecla": lambda tecla: 1 / 0}):
+            j = jarvis_movil.Jarvis(self.modelo(self.llamada("celular_tecla", '{"tecla": "x"}'), {"content": "ok"}))
+            j.responder("pulsa")
+        self.assertIn("Error en celular_tecla", [m for m in self.vistos[1] if m["role"] == "tool"][0]["content"])
+
+    def test_el_modelo_no_puede_confirmar_por_su_cuenta(self):
+        llamado = []
+        with mock.patch.dict(jarvis_movil.HERRAMIENTAS, {"confirmar_celular_tocar": lambda: llamado.append(1) or "Toqué"}):
+            j = jarvis_movil.Jarvis(self.modelo(self.llamada("confirmar_celular_tocar"), {"content": "¿Seguro?"}))
+            j.responder("toca el botón pagar")
+            self.assertEqual(llamado, [])
+            j = jarvis_movil.Jarvis(self.modelo(self.llamada("confirmar_celular_tocar"), {"content": "Hecho"}))
+            j.responder("sí, hazlo")
+            self.assertEqual(llamado, [1])
+
+    def test_no_se_cicla_y_recuerda_la_charla(self):
+        j = jarvis_movil.Jarvis(self.modelo(*[self.llamada("hora_actual") for _ in range(jarvis_movil.MAX_VUELTAS)]))
+        self.assertIn("dando vueltas", j.responder("haz algo"))
+        j = jarvis_movil.Jarvis(self.modelo({"content": "Hola"}, {"content": "Te dije hola"}))
+        j.responder("hola")
+        j.responder("¿qué te dije?")
+        self.assertIn({"role": "user", "content": "hola"}, self.vistos[1])
+
+    def test_modelo_caido_da_mensaje_claro(self):
+        def cae(m):
+            raise RuntimeError("Ningún modelo respondió ahora")
+        self.assertIn("Ningún modelo", jarvis_movil.Jarvis(cae).responder("hola"))
+
+    def test_proveedores_segun_claves(self):
+        with mock.patch.object(config, "GROQ_API_KEY", ""), mock.patch.object(config, "GEMINI_API_KEY", "g"), \
+                mock.patch.object(config, "OPENROUTER_API_KEY", ""):
+            self.assertEqual([p[0] for p in jarvis_movil.proveedores()], ["gemini"])
+        with mock.patch.object(config, "GROQ_API_KEY", "a"), mock.patch.object(config, "GEMINI_API_KEY", "g"), \
+                mock.patch.object(config, "OPENROUTER_API_KEY", ""):
+            self.assertEqual([p[0] for p in jarvis_movil.proveedores()], ["groq", "gemini"])
+
+    def test_solo_herramientas_del_celular(self):
+        nombres = {f["function"]["name"] for f in jarvis_movil.SPEC}
+        self.assertEqual(nombres, set(jarvis_movil.HERRAMIENTAS))
+        self.assertTrue(all(n.startswith("celular_") or n in ("confirmar_celular_tocar", "hora_actual") for n in nombres))
+
+    def test_conexion_a_si_mismo_y_reconexion(self):
+        import tempfile, pathlib
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "DATA_DIR", pathlib.Path(d)):
+            self.assertFalse(tools_celular.reconectar())
+            with mock.patch.object(tools_celular, "_run", return_value=(0, "connected to localhost:37215")):
+                self.assertEqual(tools_celular.celular_conectar("localhost:37215"), "Conectado al celular.")
+                self.assertTrue(tools_celular.reconectar())
+        self.assertIn("Dime la dirección", tools_celular.celular_conectar("evil.com:22"))
+
+
 class TestCelular(unittest.TestCase):
     """Celular Android por ADB: todo se prueba con un ADB falso, sin celular."""
 
@@ -1494,7 +1568,7 @@ class TestCelular(unittest.TestCase):
 
     def test_whatsapp_sin_numero(self):
         with mock.patch("contactos.resolver", return_value=(None, None)), \
-                mock.patch("tools_pc._telefono_en_memoria", return_value=None):
+                mock.patch.object(tools_celular, "_telefono_en_memoria", return_value=None):
             self.assertIn("No tengo el número", tools_celular.celular_whatsapp("Fulano", "hola"))
         self.assertFalse(any("whatsapp://" in c for c in self.shell()))
 
