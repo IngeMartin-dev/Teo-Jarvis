@@ -1513,6 +1513,7 @@ class TestJarvisMovil(unittest.TestCase):
                 mock.patch.object(config, "GROQ_API_KEY", "k"), mock.patch.object(config, "VOZ_MOVIL", False, create=True), \
                 mock.patch.object(tools_celular, "reconectar", return_value=False), \
                 mock.patch.object(tools_celular, "celular_estado", return_value="Sin celular"), \
+                mock.patch.object(telegram_bot.BotTelegram, "_api", lambda self, m, **d: {"result": {"username": "x"}}), \
                 mock.patch.object(telegram_bot.BotTelegram, "correr", lambda self: enviados.append(self.chat_id)), \
                 mock.patch.object(telegram_bot.BotTelegram, "_enviar", lambda self, t: enviados.append("ENVIO")):
             jarvis_movil.main()
@@ -1752,6 +1753,59 @@ class TestTelegramCelular(unittest.TestCase):
         bot.responder = mal
         bot.atender(self.msg("hola"))
         self.assertTrue(env and "TOK" not in env[-1])
+
+    def test_sondeo_entrega_los_mensajes_nuevos(self):
+        """Prueba de _sondear de punta a punta: antes pasaba `timeout` dos veces y fallaba siempre sin avisar."""
+        bot, ordenes, env, _l, _a = self.hacer()
+        pedidos = []
+
+        def api(metodo, **d):
+            pedidos.append((metodo, d))
+            if metodo == "getUpdates":
+                return {"result": [{"update_id": 5, "message": self.msg("abre chrome")}]}
+            return {"result": []}
+        bot._api_fn = api
+        with mock.patch.object(telegram_bot.threading, "Thread", lambda target, args, daemon: types.SimpleNamespace(start=lambda: target(*args))):
+            bot._sondear()
+        self.assertEqual(ordenes, ["abre chrome"])
+        self.assertEqual(bot._offset, 6)
+        self.assertEqual(pedidos[0][1]["timeout"], 25)             # sondeo largo de Telegram
+
+    def test_la_peticion_real_separa_los_dos_timeouts(self):
+        bot = telegram_bot.BotTelegram(lambda t: "", token="T", chat_id="1")
+        with mock.patch.object(telegram_bot.requests, "post") as post:
+            post.return_value.json.return_value = {"result": []}
+            bot._sondear()
+        self.assertEqual(post.call_args.kwargs["timeout"], 40)     # espera HTTP
+        self.assertEqual(post.call_args.kwargs["json"]["timeout"], 25)   # sondeo largo
+
+    def test_avisa_si_el_token_es_malo_sin_mostrarlo(self):
+        import contextlib
+        bot, _o, _e, _l, _a = self.hacer()
+
+        class Err(Exception):
+            response = types.SimpleNamespace(status_code=401)
+        n = []
+
+        def api(m, **d):
+            n.append(m)
+            if len(n) > 4:
+                bot.parar()
+            raise Err("https://api.telegram.org/botTOK/getUpdates")
+        bot._api_fn = api
+        salida = io.StringIO()
+        esperas = []
+
+        def espera(t):
+            esperas.append(t)
+            if len(esperas) > 5:
+                bot.parar()          # red de seguridad: la prueba nunca se cuelga
+        with contextlib.redirect_stdout(salida), mock.patch.object(bot._parar, "wait", espera):
+            bot.correr()
+        texto = salida.getvalue()
+        self.assertEqual(texto.count("[telegram] problema (401)"), 1)      # una sola vez, no en bucle
+        self.assertIn("TELEGRAM_BOT_TOKEN", texto)
+        self.assertNotIn("TOK", texto.replace("TELEGRAM_BOT_TOKEN", ""))
 
     def test_descarta_pendientes_al_arrancar(self):
         bot, ordenes, _e, llam, _a = self.hacer()

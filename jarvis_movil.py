@@ -157,6 +157,10 @@ def main():
     if config.GROQ_API_KEY:
         bot._transcribir = transcribir_groq(bot)
     bot._captura_celular = bot._captura = tools_celular.captura_jpeg   # /celular y /captura: la pantalla de este celular
+    try:
+        print("Bot de Telegram: @" + str(bot._api("getMe")["result"].get("username")), flush=True)
+    except Exception:
+        print("No pude entrar a Telegram: revisa TELEGRAM_BOT_TOKEN en .env y tu internet.", flush=True)
     estado = tools_celular.celular_estado()
     print("Jarvis Móvil listo.", estado, flush=True)
     if config.TELEGRAM_CHAT_ID:

@@ -41,10 +41,11 @@ class BotTelegram:
         self._avisado = set()
 
     # ---------- Telegram ----------
-    def _api(self, metodo: str, timeout: int = 15, **datos):
+    def _api(self, metodo: str, http_timeout: int = 15, **datos):
+        """`timeout` dentro de **datos es el sondeo largo de Telegram; `http_timeout` es la espera de la conexión."""
         if self._api_fn:
             return self._api_fn(metodo, **datos)
-        r = requests.post(f"https://api.telegram.org/bot{self.token}/{metodo}", json=datos, timeout=timeout)
+        r = requests.post(f"https://api.telegram.org/bot{self.token}/{metodo}", json=datos, timeout=http_timeout)
         r.raise_for_status()
         return r.json()
 
@@ -162,7 +163,7 @@ class BotTelegram:
         datos = {"timeout": 25, "allowed_updates": ["message"]}
         if self._offset is not None:
             datos["offset"] = self._offset
-        res = self._api("getUpdates", timeout=40, **datos)
+        res = self._api("getUpdates", http_timeout=40, **datos)
         for u in res.get("result", []):
             self._offset = u["update_id"] + 1
             if u.get("message"):
@@ -171,7 +172,7 @@ class BotTelegram:
     def _descartar_pendientes(self):
         """Ignora todo lo que llegó mientras Jarvis estaba apagado."""
         try:
-            res = self._api("getUpdates", offset=-1, timeout=10)
+            res = self._api("getUpdates", offset=-1, timeout=0)
             r = res.get("result", [])
             if r:
                 self._offset = r[-1]["update_id"] + 1
@@ -180,12 +181,20 @@ class BotTelegram:
 
     def correr(self):
         self._descartar_pendientes()
-        espera = 2
+        espera, ultimo = 2, None
         while not self._parar.is_set():
             try:
                 self._sondear()
-                espera = 2
-            except Exception:
+                espera, ultimo = 2, None
+            except Exception as e:
+                cod = getattr(getattr(e, "response", None), "status_code", None)
+                clave = cod or type(e).__name__
+                if clave != ultimo:          # se avisa una vez por tipo de problema (nunca se muestra la URL: lleva el token)
+                    ultimo = clave
+                    ayuda = {401: ": el token es incorrecto, revisa TELEGRAM_BOT_TOKEN en .env",
+                             404: ": el token es incorrecto, revisa TELEGRAM_BOT_TOKEN en .env",
+                             409: ": otro programa está usando este bot a la vez (¿Jarvis abierto dos veces?)"}.get(cod, "")
+                    print(f"[telegram] problema ({clave}){ayuda}", flush=True)
                 self._parar.wait(espera)
                 espera = min(espera * 2, 60)
 
