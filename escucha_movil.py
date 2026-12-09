@@ -53,6 +53,8 @@ def bucle(responder, parar, escuchar=escuchar_una_vez, decir=hablar, avisar=prin
         errores = 0
         estaba_armado = voice.armado()
         accion, comando = voice.clasificar(texto, False, estaba_armado)
+        avisar(f"[oí] «{texto}» -> " + {"ignorar": "ignorado (no empezó con «Jarvis»)", "fin": "despedida",
+                                       "solo_clave": "solo «Jarvis»", "comando": "orden"}[accion])
         if accion == "ignorar":
             continue                                              # no empezó con «Jarvis»: no era para él
         voice.desarmar()
