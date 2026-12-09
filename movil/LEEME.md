@@ -9,8 +9,10 @@ manda WhatsApp, llama, toca cosas mirando la pantalla, escribe y desliza. Usa un
 - Un bot de Telegram (el mismo de los avisos sirve) y una clave gratuita de Groq (https://console.groq.com) o Gemini.
 
 ## Instalación (una sola vez)
-1. Abre Termux y pega:
-   `pkg install -y curl && curl -fsSL https://raw.githubusercontent.com/IngeMartin-dev/Teo-Jarvis/main/movil/instalar_termux.sh | bash`
+1. Abre Termux, espera a que aparezca el `$` y escribe estas tres líneas, **una por una** (esperando a que termine cada una):
+   `pkg install -y curl`
+   `curl -fsSL https://raw.githubusercontent.com/IngeMartin-dev/Teo-Jarvis/main/movil/instalar_termux.sh -o instalar.sh`
+   `bash instalar.sh`
 2. `nano ~/Teo-Jarvis/.env` y rellena `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` y `GROQ_API_KEY` (o `GEMINI_API_KEY`).
    (Guardar en nano: Ctrl+O, Enter; salir: Ctrl+X. En Termux, Ctrl es el botón CTRL de la fila de teclas extra.)
 3. **Emparejar el celular consigo mismo** (esto es lo único delicado):
