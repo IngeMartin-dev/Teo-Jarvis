@@ -182,19 +182,43 @@ def _guardar_direccion(d: str):
         pass
 
 
-def reconectar() -> bool:
-    """Vuelve a conectar a la última dirección que funcionó (la usa Jarvis Móvil si se cae la conexión). True si quedó conectado."""
+def _direccion_mdns() -> str:
+    """Dirección IP:puerto de «Depuración inalámbrica» que el celular anuncia en la red (mDNS), o ''. Sirve cuando el puerto cambió."""
     try:
-        d = _archivo_direccion().read_text(encoding="utf-8").strip()
-    except OSError:
-        return False
-    if not _DIRECCION.fullmatch(d):
-        return False
+        _c, out = _run(["mdns", "services"])
+    except Exception:
+        return ""
+    for linea in out.splitlines():
+        partes = linea.split()
+        if len(partes) >= 3 and "_adb-tls-connect" in partes[1] and _DIRECCION.fullmatch(partes[2]):
+            return partes[2]
+    return ""
+
+
+def _conectar_a(d: str) -> bool:
     try:
         _c, out = _run(["connect", d])
-        return "connected" in out.lower() and "cannot" not in out.lower() and "failed" not in out.lower()
     except Exception:
         return False
+    ok = "connected" in out.lower() and "cannot" not in out.lower() and "failed" not in out.lower()
+    if ok:
+        _guardar_direccion(d)
+    return ok
+
+
+def reconectar() -> bool:
+    """Vuelve a conectar sin que hagas nada: primero con la dirección que el celular anuncia ahora (el puerto cambia al
+    reiniciar o cambiar de Wi-Fi) y, si eso no funciona, con la última que funcionó. True si quedó conectado."""
+    candidatas = []
+    if (d := _direccion_mdns()):
+        candidatas.append(d)
+    try:
+        ultima = _archivo_direccion().read_text(encoding="utf-8").strip()
+        if _DIRECCION.fullmatch(ultima) and ultima not in candidatas:
+            candidatas.append(ultima)
+    except OSError:
+        pass
+    return any(_conectar_a(d) for d in candidatas)
 
 
 def celular_conectar(direccion: str) -> str:

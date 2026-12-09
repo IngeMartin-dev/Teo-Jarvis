@@ -46,7 +46,8 @@ Termux muestra cada frase que oye: `[oí] «martín abre whatsapp» -> orden`; a
 
 ## Uso diario
 - Termux tiene que quedar abierto (el `termux-wake-lock` evita que Android lo duerma). En Ajustes → Batería → Termux → **Sin restricciones**.
-- Si cambia el puerto de Depuración inalámbrica (al reiniciar el celular o cambiar de Wi-Fi), Jarvis reintenta solo con el último; si no, dile por Telegram «conecta el celular localhost:PUERTO_NUEVO».
+- **Si se desconecta la Depuración inalámbrica** (pasa al cambiar de Wi-Fi, al reiniciar el celular o tras mucho rato con la pantalla apagada): Jarvis lo detecta cada minuto, intenta reconectar solo buscando la dirección nueva que anuncia el celular y te avisa por Telegram si lo logra o si no. Si no pudo: Ajustes → Opciones de desarrollador → **Depuración inalámbrica** (actívala si está apagada), mira la dirección IP:puerto de la pantalla principal y dile por Telegram «conecta el celular IP:puerto». **No hace falta emparejar de nuevo.**
+- Para que Android no revoque el permiso cada cierto tiempo: Opciones de desarrollador → activa **«Inhabilitar tiempo de espera de autorización de adb»** (el nombre cambia según la marca).
 - Arranque automático al encender el celular: instala **Termux:Boot** (F-Droid) y crea `~/.termux/boot/jarvis.sh` con
   `termux-wake-lock; cd ~/Teo-Jarvis && python jarvis_movil.py`. (Tras reiniciar, Android exige volver a activar la Depuración inalámbrica.)
 

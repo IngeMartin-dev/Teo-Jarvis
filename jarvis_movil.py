@@ -135,12 +135,24 @@ def transcribir_groq(bot):
     return _transcribir
 
 
-def _vigilar_conexion(parar: threading.Event):
-    """Si se cae la conexión a sí mismo (cambió el Wi-Fi, etc.), intenta volver a la última dirección que funcionó."""
+def _vigilar_conexion(parar: threading.Event, avisar=lambda texto: None):
+    """Si se cae la conexión a sí mismo (cambió el Wi-Fi, reinició, etc.), intenta volver sola y te avisa por Telegram."""
+    caida = False
     while not parar.wait(60):
         _s, err = tools_celular._serie()
-        if err:
-            tools_celular.reconectar()
+        if not err:
+            if caida:
+                caida = False
+                avisar("Volví a conectar el celular.")
+            continue
+        if tools_celular.reconectar():
+            if caida:
+                caida = False
+                avisar("Volví a conectar el celular.")
+        elif not caida:
+            caida = True
+            avisar("Se desconectó la Depuración inalámbrica y no pude reconectar sola. Abre Ajustes → Opciones de desarrollador → "
+                   "Depuración inalámbrica (actívala si está apagada) y dime «conecta el celular IP:puerto» con la dirección que aparece ahí.")
 
 
 def main():
@@ -169,7 +181,7 @@ def main():
         except Exception:
             pass
     parar = threading.Event()
-    threading.Thread(target=_vigilar_conexion, args=(parar,), daemon=True).start()
+    threading.Thread(target=_vigilar_conexion, args=(parar, lambda t: config.TELEGRAM_CHAT_ID and bot._enviar(t)), daemon=True).start()
     if getattr(config, "VOZ_MOVIL", True):
         import escucha_movil
         motor, fuente = escucha_movil.elegir_motor()

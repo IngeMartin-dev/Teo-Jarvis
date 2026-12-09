@@ -1642,6 +1642,43 @@ class TestJarvisMovil(unittest.TestCase):
             jarvis_movil.main()
         self.assertEqual(enviados, [""])          # llegó a escuchar, y no intentó escribirle a nadie
 
+    def test_reconecta_sola_con_la_direccion_que_anuncia_el_celular(self):
+        import tempfile, pathlib
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "DATA_DIR", pathlib.Path(d)):
+            tools_celular._guardar_direccion("192.168.1.28:11111")           # puerto viejo
+            pedidos = []
+
+            def run(args, timeout=20, binario=False):
+                pedidos.append(args)
+                if args[:2] == ["mdns", "services"]:
+                    return 0, ("List of discovered mdns services\n"
+                               "adb-X\t_adb-tls-pairing._tcp.\t192.168.1.28:41234\n"
+                               "adb-X\t_adb-tls-connect._tcp.\t192.168.1.28:37215\n")
+                return 0, "connected to " + args[-1] if args[0] == "connect" and args[-1].endswith("37215") else "failed to connect"
+            with mock.patch.object(tools_celular, "_run", run):
+                self.assertTrue(tools_celular.reconectar())
+            self.assertEqual([a for a in pedidos if a[0] == "connect"], [["connect", "192.168.1.28:37215"]])   # el puerto nuevo, no el de pairing
+            self.assertEqual(tools_celular._archivo_direccion().read_text(), "192.168.1.28:37215")             # y lo recuerda
+            with mock.patch.object(tools_celular, "_run", lambda a, **k: (0, "failed to connect")):
+                self.assertFalse(tools_celular.reconectar())
+
+    def test_vigilante_avisa_una_sola_vez_y_cuando_vuelve(self):
+        avisos, estados = [], iter([("x", "err"), ("x", "err"), (None, None)])
+        parar = threading.Event()
+
+        def serie():
+            try:
+                return next(estados)
+            except StopIteration:
+                parar.set()
+                return None, None
+        with mock.patch.object(tools_celular, "_serie", serie), mock.patch.object(tools_celular, "reconectar", return_value=False), \
+                mock.patch.object(parar, "wait", lambda t: parar.is_set()):
+            jarvis_movil._vigilar_conexion(parar, avisos.append)
+        self.assertEqual(len(avisos), 2)
+        self.assertIn("Se desconectó", avisos[0])
+        self.assertEqual(avisos[1], "Volví a conectar el celular.")
+
     def test_conexion_a_si_mismo_y_reconexion(self):
         import tempfile, pathlib
         with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "DATA_DIR", pathlib.Path(d)):
