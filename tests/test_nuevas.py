@@ -1446,6 +1446,16 @@ class TestJarvisMovil(unittest.TestCase):
         self.assertEqual(nombres, set(jarvis_movil.HERRAMIENTAS))
         self.assertTrue(all(n.startswith("celular_") or n in ("confirmar_celular_tocar", "hora_actual") for n in nombres))
 
+    def test_arranca_sin_chat_id_para_poder_descubrirlo(self):
+        enviados = []
+        with mock.patch.object(config, "TELEGRAM_BOT_TOKEN", "T"), mock.patch.object(config, "TELEGRAM_CHAT_ID", ""), \
+                mock.patch.object(config, "GROQ_API_KEY", "k"), mock.patch.object(tools_celular, "reconectar", return_value=False), \
+                mock.patch.object(tools_celular, "celular_estado", return_value="Sin celular"), \
+                mock.patch.object(telegram_bot.BotTelegram, "correr", lambda self: enviados.append(self.chat_id)), \
+                mock.patch.object(telegram_bot.BotTelegram, "_enviar", lambda self, t: enviados.append("ENVIO")):
+            jarvis_movil.main()
+        self.assertEqual(enviados, [""])          # llegó a escuchar, y no intentó escribirle a nadie
+
     def test_conexion_a_si_mismo_y_reconexion(self):
         import tempfile, pathlib
         with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "DATA_DIR", pathlib.Path(d)):

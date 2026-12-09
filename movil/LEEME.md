@@ -21,6 +21,7 @@ manda WhatsApp, llama, toca cosas mirando la pantalla, escribe y desliza. Usa un
    - Luego, en la pantalla principal de Depuración inalámbrica, mira el **puerto** (distinto al anterior) y escribe:
      `adb connect localhost:PUERTO` → debe decir «connected». En el celular marca «Permitir siempre».
 4. Arranca: `cd ~/Teo-Jarvis && termux-wake-lock && python jarvis_movil.py`
+   (Si aún no pusiste `TELEGRAM_CHAT_ID`, escríbele «hola» a tu bot: en Termux aparece tu número; ponlo en `.env`, detén con CTRL+C y arranca de nuevo.)
    Te llega a Telegram «Jarvis Móvil listo en tu celular». Escríbele «abre WhatsApp» o «qué hay en mi celular».
 
 ## Uso diario

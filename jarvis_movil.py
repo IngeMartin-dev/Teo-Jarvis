@@ -144,8 +144,11 @@ def _vigilar_conexion(parar: threading.Event):
 
 
 def main():
-    if not (config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_CHAT_ID):
-        sys.exit("Falta TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID en .env (mira movil/LEEME.md).")
+    if not config.TELEGRAM_BOT_TOKEN:
+        sys.exit("Falta TELEGRAM_BOT_TOKEN en .env (mira movil/LEEME.md).")
+    if not config.TELEGRAM_CHAT_ID:
+        print("Aún no tengo tu chat id. Escríbele «hola» a tu bot en Telegram: aquí aparecerá un número. "
+              "Ponlo en .env como TELEGRAM_CHAT_ID=ese_número, detén Jarvis con CTRL+C y vuelve a arrancarlo.", flush=True)
     if not proveedores():
         sys.exit("Falta una clave gratuita en .env: GROQ_API_KEY, GEMINI_API_KEY u OPENROUTER_API_KEY.")
     tools_celular.reconectar()
@@ -156,10 +159,11 @@ def main():
     bot._captura_celular = bot._captura = tools_celular.captura_jpeg   # /celular y /captura: la pantalla de este celular
     estado = tools_celular.celular_estado()
     print("Jarvis Móvil listo.", estado, flush=True)
-    try:
-        bot._enviar("Jarvis Móvil listo en tu celular. " + estado)
-    except Exception:
-        pass
+    if config.TELEGRAM_CHAT_ID:
+        try:
+            bot._enviar("Jarvis Móvil listo en tu celular. " + estado)
+        except Exception:
+            pass
     parar = threading.Event()
     threading.Thread(target=_vigilar_conexion, args=(parar,), daemon=True).start()
     try:
