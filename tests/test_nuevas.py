@@ -1627,6 +1627,19 @@ class TestJarvisMovil(unittest.TestCase):
                 mock.patch.object(config, "OPENROUTER_API_KEY", ""):
             self.assertEqual([p[0] for p in jarvis_movil.proveedores()], ["groq", "gemini"])
 
+    def test_error_del_modelo_dice_el_motivo(self):
+        r429 = mock.Mock(status_code=429); r429.json.return_value = {"error": {"message": "Rate limit reached"}}
+        r400 = mock.Mock(status_code=400); r400.json.return_value = [{"error": {"message": "tool schema invalid"}}]
+        with mock.patch.object(config, "GROQ_API_KEY", "a"), mock.patch.object(config, "GEMINI_API_KEY", "g"), \
+                mock.patch.object(config, "OPENROUTER_API_KEY", ""), \
+                mock.patch.object(jarvis_movil.requests, "post", side_effect=[r429, r400]):
+            with self.assertRaises(RuntimeError) as cm:
+                jarvis_movil._llamar_modelo([{"role": "user", "content": "hola"}])
+        msg = str(cm.exception)
+        self.assertIn("groq: 429 (sin cupo por ahora) - Rate limit reached", msg)
+        self.assertIn("gemini: 400", msg)
+        self.assertNotIn("Bearer", msg)
+
     def test_solo_herramientas_del_celular(self):
         nombres = {f["function"]["name"] for f in jarvis_movil.SPEC}
         self.assertEqual(nombres, set(jarvis_movil.HERRAMIENTAS))

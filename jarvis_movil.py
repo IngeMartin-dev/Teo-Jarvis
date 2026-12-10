@@ -80,20 +80,36 @@ def proveedores() -> list:
     return res
 
 
+def _motivo(nombre: str, r) -> str:
+    """Por qué falló un proveedor, en una línea y sin datos secretos."""
+    explic = {400: "la petición no le gustó (herramientas o modelo)", 401: "clave inválida o vencida", 403: "clave sin permiso",
+              404: "modelo que ya no existe", 413: "mensaje demasiado grande", 429: "sin cupo por ahora"}.get(r.status_code, "error del servicio")
+    try:
+        d = r.json()
+        d = d[0] if isinstance(d, list) and d else d
+        detalle = str((d.get("error") or {}).get("message", ""))[:140].replace("\n", " ")
+    except Exception:
+        detalle = ""
+    return f"{nombre}: {r.status_code} ({explic}){' - ' + detalle if detalle else ''}"
+
+
 def _llamar_modelo(mensajes: list) -> dict:
     """Mensaje del modelo (con posibles tool_calls). Prueba un proveedor tras otro si uno falla o está sin cupo."""
     provs = proveedores()
     if not provs:
         raise RuntimeError("Falta una clave gratuita en .env: GROQ_API_KEY, GEMINI_API_KEY u OPENROUTER_API_KEY.")
-    for _n, url, clave, modelo, cab in provs:
+    fallos = []
+    for n, url, clave, modelo, cab in provs:
         try:
             r = requests.post(url, timeout=90, headers={"Authorization": f"Bearer {clave}", **cab}, json={
                 "model": modelo, "temperature": 0, "tools": SPEC, "messages": mensajes})
             if r.status_code == 200:
                 return r.json()["choices"][0]["message"]
-        except (requests.RequestException, KeyError, ValueError, IndexError):
-            continue
-    raise RuntimeError("Ningún modelo respondió ahora (¿sin internet o sin cupo?). Intenta en un momento.")
+            fallos.append(_motivo(n, r))
+        except (requests.RequestException, KeyError, ValueError, IndexError) as e:
+            fallos.append(f"{n}: {'sin conexión' if isinstance(e, requests.RequestException) else 'respuesta rara'} ({type(e).__name__})")
+    print("[modelo] " + " | ".join(fallos), flush=True)
+    raise RuntimeError("Ningún modelo respondió ahora. Motivo: " + " | ".join(fallos))
 
 
 class Jarvis:
