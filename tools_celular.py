@@ -541,8 +541,45 @@ def celular_deslizar(direccion: str) -> str:
 
 
 # ------------------------------ WhatsApp y llamadas ------------------------------
-def _whatsapp_por_busqueda(destino: str, mensaje: str) -> str:
-    """Sin número: abre WhatsApp, busca el nombre, comprueba que el chat es el correcto y escribe. (Sin tildes: Android no deja.)"""
+def _nodos_ui():
+    """Elementos visibles de la pantalla según Android (uiautomator): lista de (texto, descripción, x, y). [] si no se puede."""
+    c, _o = _shell("uiautomator", "dump", "/sdcard/jarvis_ui.xml")
+    if c != 0:
+        return []
+    c, xml = _shell("cat", "/sdcard/jarvis_ui.xml")
+    if c != 0:
+        return []
+    res = []
+    for n in re.findall(r"<node [^>]*>", xml or ""):
+        g = lambda k: (re.search(rf'\b{k}="([^"]*)"', n) or [None, ""])[1]
+        b = re.search(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", g("bounds"))
+        if b:
+            x1, y1, x2, y2 = map(int, b.groups())
+            res.append((g("text"), g("content-desc"), (x1 + x2) // 2, (y1 + y2) // 2))
+    return res
+
+
+def _tocar_ui(patron: str) -> bool:
+    """Toca por su nombre real (más exacto que mirar la imagen) el último elemento cuyo texto o descripción coincida con `patron`."""
+    try:
+        coinciden = [n for n in _nodos_ui() if re.fullmatch(patron, n[0].strip(), re.I) or re.fullmatch(patron, n[1].strip(), re.I)]
+    except Exception:
+        return False
+    if not coinciden:
+        return False
+    _t_, _d, x, y = coinciden[-1]
+    return _shell("input", "tap", x, y)[0] == 0
+
+
+def _tocar_enviar() -> str:
+    """Pulsa «Enviar» en WhatsApp: primero por el nombre del botón, y si no, mirando la pantalla."""
+    if _tocar_ui(r"enviar|send"):
+        return "Toqué el botón enviar."
+    return _tocar("el botón verde de enviar mensaje (flecha de avión de papel) a la derecha de la barra de texto", True)
+
+
+def _abrir_chat_por_busqueda(destino: str):
+    """Abre WhatsApp, busca el nombre y comprueba que el chat es el correcto. None si todo bien; si no, el motivo."""
     r = celular_abrir_app("whatsapp")
     if not r.startswith("Abrí"):
         return r
@@ -561,15 +598,21 @@ def _whatsapp_por_busqueda(destino: str, mensaje: str) -> str:
         ok = vision.preguntar(b64, f"¿La pantalla muestra un chat abierto con «{destino}» (su nombre arriba) y una barra para escribir "
                                    "mensajes? Responde solo SÍ o NO.")
     except Exception:
-        return f"Abrí WhatsApp y busqué a «{destino}», pero no pude comprobar que el chat fuera el correcto, así que no envié nada."
+        return f"Abrí WhatsApp y busqué a «{destino}», pero no pude comprobar que el chat fuera el correcto, así que no hice nada."
     if "s" not in ok.lower()[:3] or "no" in ok.lower()[:3]:
         return f"No estoy seguro de que el chat abierto sea el de «{destino}», así que no envié nada."
-    for que in ("la barra para escribir mensajes de abajo",):
-        if not (r := _tocar(que, True)).startswith("Toqué"):
-            return f"No pude escribir en el chat de {destino}: {r}"
+    return None
+
+
+def _whatsapp_por_busqueda(destino: str, mensaje: str) -> str:
+    """Sin número: busca el chat por nombre y escribe. (Sin tildes: Android no deja.)"""
+    if (e := _abrir_chat_por_busqueda(destino)):
+        return e
+    if not (r := _tocar("la barra para escribir mensajes de abajo", True)).startswith("Toqué"):
+        return f"No pude escribir en el chat de {destino}: {r}"
     celular_escribir(mensaje)
     time.sleep(0.8)
-    r = _tocar("el botón verde de enviar mensaje (flecha de avión de papel)", True)
+    r = _tocar_enviar()
     if not r.startswith("Toqué"):
         return f"Dejé el mensaje escrito en el chat de {destino} pero no logré enviarlo: {r}"
     return f"Envié el WhatsApp a {destino} desde el celular (sin tildes ni ñ, que Android no deja escribir por este medio)."
@@ -595,7 +638,7 @@ def celular_whatsapp(destino: str, mensaje: str) -> str:
     if c != 0 or "Error" in out:
         return f"No pude abrir WhatsApp en el celular: {out[:120]}"
     time.sleep(3)
-    r = _tocar("el botón verde de enviar mensaje (flecha de avión de papel) a la derecha de la barra de texto", True)
+    r = _tocar_enviar()
     if not r.startswith("Toqué"):
         return f"Dejé el mensaje escrito en el chat de {destino} pero no logré enviarlo: {r}"
     return f"Envié el WhatsApp a {destino} desde el celular."
@@ -622,30 +665,38 @@ def celular_sms(destino: str, mensaje: str) -> str:
     return f"Envié el SMS a {destino}." if r.startswith("Toqué") else f"Dejé el SMS escrito pero no logré enviarlo: {r}"
 
 
-def celular_llamar(destino: str) -> str:
-    """Llama por teléfono (llamada normal del celular) a un contacto de contactos.json o a un número."""
+def celular_llamar(destino: str, por: str = "whatsapp") -> str:
+    """Llama a un contacto o número. Por defecto es una llamada de WhatsApp; con por="telefono", una llamada normal del celular."""
     if (m := _permiso()):
         return m
     destino = (destino or "").strip()
     if not destino or len(destino) > 60:
         return "Dime a quién llamo."
-    t = _telefono(destino)
-    if not t:
-        v, err = _contacto(destino, "telefono")
-        if not v and not err:
-            v, err = _contacto(destino, "whatsapp")
-        if err:
-            return err
-        t = _telefono(v or "") or _telefono_en_memoria(destino)
-    if not t:
-        t, err = _buscar_en_agenda(destino)
-        if err:
-            return err
-    if not t:
-        return f"No tengo el número de «{destino}». Dímelo o guárdalo con guardar_contacto."
-    c, out = _shell("am", "start", "-a", "android.intent.action.CALL", "-d", f"tel:+{t}")
-    return f"Llamando a {destino} desde el celular." if c == 0 and "Error" not in out and "Exception" not in out \
-        else f"No pude llamar desde el celular: {out[:120]}"
+    normal = (por or "").strip().lower() in ("telefono", "teléfono", "normal", "celular")
+    t, err = _numero(destino, permitir_vacio=not normal)
+    if err:
+        return err
+    if normal:
+        if not t:
+            return f"No tengo el número de «{destino}». Dímelo o guárdalo con guardar_contacto."
+        c, out = _shell("am", "start", "-a", "android.intent.action.CALL", "-d", f"tel:+{t}")
+        return f"Llamando a {destino} desde el celular." if c == 0 and "Error" not in out and "Exception" not in out \
+            else f"No pude llamar desde el celular: {out[:120]}"
+    if t:
+        c, out = _shell("am", "start", "-a", "android.intent.action.VIEW", "-p", "com.whatsapp", "-d", f"whatsapp://send?phone={t}")
+        if c != 0 or "Error" in out:
+            return f"No pude abrir WhatsApp en el celular: {out[:120]}"
+        time.sleep(3)
+    else:
+        if (e := _abrir_chat_por_busqueda(destino)):
+            return e
+    if not _tocar_ui(r"llamada de voz|voice call|llamar|call"):
+        r = _tocar("el ícono del teléfono (llamada de voz) arriba a la derecha del chat", True)
+        if not r.startswith("Toqué"):
+            return f"Abrí el chat de {destino} pero no encontré el botón de llamada: {r}"
+    time.sleep(1.5)
+    _tocar_ui(r"llamar|call")                    # si WhatsApp pide confirmar, se acepta (la orden ya la diste tú)
+    return f"Llamando a {destino} por WhatsApp."
 
 
 def _t(name, desc, props, req):
@@ -663,7 +714,7 @@ SPEC = [
     _t("celular_whatsapp", "Manda un WhatsApp DESDE EL CELULAR a un contacto (de contactos.json, de la agenda del celular, o buscándolo por nombre en WhatsApp) o a un número (solo si el usuario lo pide en su mensaje)", {"destino": S, "mensaje": S}, ["destino", "mensaje"]),
     _t("celular_contactos", "Busca en los Contactos del propio celular (nombres y últimos 4 dígitos). Sin texto lista los primeros", {"buscar": S}, []),
     _t("celular_sms", "Manda un SMS normal desde el celular a un contacto o número (solo si el usuario lo pide en su mensaje)", {"destino": S, "mensaje": S}, ["destino", "mensaje"]),
-    _t("celular_llamar", "Hace una llamada telefónica normal desde el celular a un contacto o número (solo si el usuario lo pide en su mensaje)", {"destino": S}, ["destino"]),
+    _t("celular_llamar", "Llama por WhatsApp a un contacto o número (solo si el usuario lo pide en su mensaje). Con por=\"telefono\" hace una llamada normal del celular", {"destino": S, "por": {"type": "string", "enum": ["whatsapp", "telefono"]}}, ["destino"]),
     _t("celular_ver", "Mira la pantalla del celular y dice qué hay, o responde una pregunta sobre ella", {"pregunta": S}, []),
     _t("celular_tocar", "Toca en el celular lo que se describa, mirando su pantalla («el botón de enviar», «el chat de Ana»)", {"descripcion": S}, ["descripcion"]),
     _t("confirmar_celular_tocar", "Hace el toque delicado pendiente. Solo después de que el usuario diga que sí", {}, []),

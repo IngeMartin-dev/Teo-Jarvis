@@ -1494,12 +1494,14 @@ class TestEscuchaMovil(unittest.TestCase):
         t[0] = 61
         self.assertTrue(lim.permite())
 
-    def test_whisper_lleva_el_nombre_como_pista(self):
+    def test_whisper_sin_frases_de_ejemplo(self):
         import microfono_movil as mic
         with mock.patch.object(config, "GROQ_API_KEY", "k"), mock.patch.object(mic.requests, "post") as post:
-            post.return_value.status_code, post.return_value.text = 200, " Martín, abre WhatsApp. "
+            post.return_value.status_code = 200
+            post.return_value.json.return_value = {"segments": [{"text": " Martín, abre WhatsApp. ", "no_speech_prob": 0.01,
+                                                                  "avg_logprob": -0.2, "compression_ratio": 1.0}]}
             self.assertEqual(mic.transcribir(self.pcm(1000), "Martín"), "Martín, abre WhatsApp.")
-        self.assertIn("Martín", post.call_args.kwargs["data"]["prompt"])
+        self.assertNotIn("prompt", post.call_args.kwargs["data"])          # el texto de ejemplo hacía que inventara órdenes
         self.assertEqual(post.call_args.kwargs["data"]["language"], "es")
         with mock.patch.object(mic.requests, "post", side_effect=OSError):
             self.assertEqual(mic.transcribir(self.pcm(1000)), "")
@@ -1809,7 +1811,7 @@ class TestCelular(unittest.TestCase):
         self.assertFalse(any("whatsapp://" in c for c in self.shell()))
 
     def test_llamar(self):
-        self.assertIn("Llamando", tools_celular.celular_llamar("300 123 4567"))
+        self.assertIn("Llamando", tools_celular.celular_llamar("300 123 4567", por="telefono"))
         self.assertIn("tel:+573001234567", self.shell()[-1])
 
     def test_conectar_y_emparejar_validan(self):
@@ -1875,7 +1877,7 @@ class TestCelular(unittest.TestCase):
     def test_llamar_usa_la_agenda(self):
         self.agenda()
         with mock.patch("contactos.resolver", return_value=(None, None)), mock.patch.object(tools_celular, "_telefono_en_memoria", return_value=None):
-            self.assertIn("Llamando", tools_celular.celular_llamar("mamá"))
+            self.assertIn("Llamando", tools_celular.celular_llamar("mamá", por="telefono"))
         self.assertIn("tel:+573001234567", self.shell()[-1])
 
     def test_sms(self):
@@ -1915,6 +1917,60 @@ class TestCelular(unittest.TestCase):
         nombres = {f["function"]["name"] for f in jarvis_movil.SPEC}
         self.assertTrue({"guardar_contacto", "buscar_contacto", "celular_contactos", "celular_sms"} <= nombres)
         self.assertEqual(nombres, set(jarvis_movil.HERRAMIENTAS))
+
+    UI = ('<hierarchy><node text="" content-desc="Llamada de voz" bounds="[800,100][900,200]"/>'
+          '<node text="" content-desc="Enviar" bounds="[900,2200][1060,2340]"/></hierarchy>')
+
+    def test_envia_con_el_boton_por_su_nombre_sin_mirar_la_imagen(self):
+        self.respuestas["cat /sdcard"] = (0, self.UI)
+        with mock.patch("vision.ubicar", side_effect=AssertionError("no debía usar la visión")):
+            self.assertIn("Toqué", tools_celular._tocar_enviar())
+        self.assertIn("input tap 980 2270", self.shell()[-1])
+
+    def test_llamar_por_whatsapp(self):
+        self.respuestas["cat /sdcard"] = (0, self.UI)
+        with mock.patch.object(tools_celular.time, "sleep"):
+            r = tools_celular.celular_llamar("300 123 4567")
+        self.assertEqual(r, "Llamando a 300 123 4567 por WhatsApp.")
+        cmds = self.shell()
+        self.assertTrue(any("whatsapp://send?phone=573001234567" in c for c in cmds))
+        self.assertTrue(any("input tap 850 150" in c for c in cmds))          # el icono de llamada de voz
+        self.assertFalse(any("android.intent.action.CALL" in c for c in cmds))  # no es una llamada normal
+
+    def test_llamar_por_whatsapp_sin_numero_busca_el_chat(self):
+        with mock.patch.object(tools_celular, "_numero", return_value=(None, None)), \
+                mock.patch.object(tools_celular, "_abrir_chat_por_busqueda", return_value="No estoy seguro del chat") as b:
+            self.assertEqual(tools_celular.celular_llamar("Fulano"), "No estoy seguro del chat")
+        b.assert_called_once_with("Fulano")
+
+    def test_no_llama_ni_escribe_si_no_lo_pediste(self):
+        llamadas = []
+        modelo = iter([{"tool_calls": [{"id": "1", "function": {"name": "celular_llamar", "arguments": {"destino": "mamá"}}}]},
+                       {"content": "Listo."}])
+        with mock.patch.dict(jarvis_movil.HERRAMIENTAS, {"celular_llamar": lambda **k: llamadas.append(k) or "ok"}):
+            j = jarvis_movil.Jarvis(llamar_modelo=lambda m: next(modelo))
+            j.responder("abre youtube")
+        self.assertEqual(llamadas, [])
+        modelo = iter([{"tool_calls": [{"id": "1", "function": {"name": "celular_llamar", "arguments": {"destino": "mamá"}}}]},
+                       {"content": "Listo."}])
+        with mock.patch.dict(jarvis_movil.HERRAMIENTAS, {"celular_llamar": lambda **k: llamadas.append(k) or "ok"}):
+            jarvis_movil.Jarvis(llamar_modelo=lambda m: next(modelo)).responder("llama a mamá")
+        self.assertEqual(llamadas, [{"destino": "mamá"}])
+
+    def test_whisper_no_inventa_con_ruido(self):
+        import microfono_movil as mic
+        ruido = {"segments": [{"text": " Martín, llama a mamá.", "no_speech_prob": 0.9, "avg_logprob": -0.3, "compression_ratio": 1.0}]}
+        voz = {"segments": [{"text": " Martín, abre YouTube.", "no_speech_prob": 0.05, "avg_logprob": -0.2, "compression_ratio": 1.1}]}
+        self.assertEqual(mic._habla_real(ruido), "")
+        self.assertEqual(mic._habla_real(voz), "Martín, abre YouTube.")
+
+    def test_palabra_clave_martin_tolerante(self):
+        import re
+        w = re.compile(config.WAKE_REGEX_MOVIL, re.I)
+        for t in ("Martín abre YouTube", "martin, abre youtube", "Hola Martín abre", "oye martin abre", "Mar tín abre", "Martim abre"):
+            self.assertTrue(w.match(t), t)
+        for t in ("Jarvis abre", "el martin abre", "Martina abre"):
+            self.assertFalse(w.match(t), t)
 
     def test_registro_y_enrutador(self):
         for f in tools_celular.SPEC:

@@ -105,15 +105,27 @@ def a_wav(pcm: bytes) -> bytes:
     return b.getvalue()
 
 
+def _habla_real(r: dict) -> str:
+    """Texto de la respuesta verbose_json de Whisper sin los trozos que parecen ruido (Whisper inventa frases con ruido o silencio)."""
+    partes = []
+    for seg in r.get("segments") or []:
+        if seg.get("no_speech_prob", 0) > 0.5 or seg.get("avg_logprob", 0) < -1.0 or seg.get("compression_ratio", 0) > 2.4:
+            continue
+        partes.append(seg.get("text", ""))
+    return " ".join(p.strip() for p in partes).strip()
+
+
 def transcribir(pcm: bytes, nombre: str = "Martín") -> str:
-    """Whisper de Groq. El nombre va como pista para que oiga bien la palabra clave. '' si falla."""
+    """Whisper de Groq, sin texto de ejemplo (con él inventaba «Martín, llama a mamá» al oír ruido). '' si falla o no era voz."""
     try:
         r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions", timeout=30,
                           headers={"Authorization": f"Bearer {config.GROQ_API_KEY}"},
-                          data={"model": "whisper-large-v3-turbo", "language": "es", "response_format": "text",
-                                "temperature": "0", "prompt": f"{nombre}, abre WhatsApp. {nombre}, llama a mamá."},
+                          data={"model": "whisper-large-v3-turbo", "language": "es", "response_format": "verbose_json",
+                                "temperature": "0"},
                           files={"file": ("voz.wav", a_wav(pcm), "audio/wav")})
-        return r.text.strip() if r.status_code == 200 else ""
+        if r.status_code != 200:
+            return ""
+        return _habla_real(r.json())
     except Exception:
         return ""
 

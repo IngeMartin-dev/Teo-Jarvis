@@ -149,7 +149,7 @@ NTFY_SERVER = os.getenv("NTFY_SERVER", "https://ntfy.sh")
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")    # Telegram: bot de @BotFather
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 # Palabra clave SOLO del celular (jarvis_movil.py); el PC sigue con WAKE_REGEX. Whisper entiende bien «Martín».
-WAKE_REGEX_MOVIL = r"^\W*(?:(?:hola|oye|ey|hey|ok|okay)\W+)?mart[ií]n\b\W*"
+WAKE_REGEX_MOVIL = r"^\W*(?:(?:hola|oye|ey|hey|ok|okay)\W+)?(?:mar\s?t[ií]n|mart[ií]m|marting)\b\W*"
 NOMBRE_MOVIL = "Martín"
 VOZ_MOTOR = "auto"         # celular: "auto" (micrófono continuo sin pitidos si se puede), "continuo" o "android" (reconocedor de Android, con pitido)
 VOZ_UMBRAL = 350           # celular: volumen mínimo para considerar que hablas (sube si lo activa el ruido, baja si no te oye)
