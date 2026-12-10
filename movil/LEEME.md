@@ -74,3 +74,6 @@ Termux muestra cada frase que oye: `[oí] «martín abre whatsapp» -> orden`; a
 
 ### Pasar tus contactos del PC al celular
 `contactos.json` vive solo en el PC. Para que el celular también los conozca: en Telegram, en el chat con tu bot, **envía el archivo `contactos.json` como documento** (clip → Archivo). Jarvis Móvil lo mezcla con su libreta y responde «Contactos importados…». Solo se aceptan archivos `.json` de hasta 500 KB y solo desde tu chat.
+
+### Agregar un contacto desde Telegram
+En el chat del bot escribe `agrégame WhatsApp` y luego `300 1234567-Mamá` (número, guion, nombre). También sirve todo junto: `agrega whatsapp 300 1234567-Mamá`. Se guarda en la libreta del dispositivo donde corre el bot (el celular si usas Jarvis Móvil) y desde entonces basta decir «escríbele a Mamá». Si el nombre ya existe, actualiza su número.

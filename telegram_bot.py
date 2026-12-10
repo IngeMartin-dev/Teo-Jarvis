@@ -7,7 +7,7 @@ Reutiliza el mismo bot de los avisos (TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID en .
 Notas de voz: necesitan ffmpeg instalado (winget install Gyan.FFmpeg). Sin ffmpeg, Jarvis te lo dice y sigues con texto.
 Comandos: /captura (foto de la pantalla del PC), /celular (foto de la pantalla del celular), /ayuda.
 """
-import io, os, subprocess, tempfile, threading, time
+import io, os, re, subprocess, tempfile, threading, time
 import requests
 import config
 
@@ -25,6 +25,10 @@ def _trozos(texto: str, n: int = _LIMITE):
         yield texto
 
 
+_AGREGAR = re.compile(r"^\s*/?agr[eé]g(?:a|ame|ar|uen)\b(?:\s+(?:un\s+|el\s+)?(?:contacto|whats\s?app))*\s*(?:de\s+whats\s?app)?\s*[:,]?\s*(.*)$", re.I | re.S)
+_NUM_NOMBRE = re.compile(r"^\s*(\+?[\d][\d\s().]{6,18}\d)\s*[-–—]\s*(\S.{0,59})\s*$", re.S)
+
+
 class BotTelegram:
     def __init__(self, responder, escribir=lambda quien, texto: None, token=None, chat_id=None,
                  api=None, transcribir=None, captura=None):
@@ -38,6 +42,7 @@ class BotTelegram:
         self._offset = None
         self._parar = threading.Event()
         self._lock = threading.Lock()                    # una orden a la vez, como cuando hablas
+        self._esperando_contacto = False
         self._avisado = set()
 
     # ---------- Telegram ----------
@@ -85,6 +90,8 @@ class BotTelegram:
                 self._enviar(f"Entendí: «{texto}»")
             if not texto:
                 return False
+            if self._agregar_contacto(texto):
+                return True
             if texto.lower().split("@")[0] in ("/start", "/ayuda", "/help"):
                 self._enviar("Soy Jarvis. Escríbeme lo que quieras que haga en tu PC o mándame una nota de voz. "
                              "/captura te manda una foto de la pantalla del PC y /celular la del celular.")
@@ -136,6 +143,35 @@ class BotTelegram:
             return b.getvalue()
         except Exception:
             return None
+
+    def _agregar_contacto(self, texto: str) -> bool:
+        """«agrégame WhatsApp» y luego «300 1234567-Mamá» (o todo junto). Guarda el número sin pasar por el modelo."""
+        m = _AGREGAR.match(texto)
+        if m:
+            resto = m.group(1).strip()
+            if not resto:
+                self._esperando_contacto = True
+                self._enviar("Dime el número, un guion y el nombre. Ejemplo: 300 1234567-Mamá")
+                return True
+            if not _NUM_NOMBRE.match(resto):
+                self._esperando_contacto = False
+                if re.match(r"\+?\d", resto):
+                    self._enviar("El número no parece válido o falta el guion. Ejemplo: 300 1234567-Mamá")
+                    return True
+                return False                        # «agrega un recordatorio…» y similares siguen su camino normal
+        else:
+            resto = texto.strip()
+            if not (self._esperando_contacto and _NUM_NOMBRE.match(resto)):
+                self._esperando_contacto = False
+                return False
+        self._esperando_contacto = False
+        n = _NUM_NOMBRE.match(resto)
+        import contactos
+        ok, msg = contactos.agregar(n.group(2), n.group(1))
+        if ok:
+            msg += " Ya puedes decirme «escríbele a " + n.group(2).strip() + "»."
+        self._enviar(msg)
+        return True
 
     def _importar_contactos(self, doc: dict):
         """Si mandas tu contactos.json como archivo, lo mezcla con la libreta de este dispositivo (así el celular conoce tus contactos del PC)."""

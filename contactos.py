@@ -81,6 +81,32 @@ def importar(texto: str):
     return nuevos, actualizados
 
 
+def agregar(nombre: str, numero: str):
+    """Guarda (o actualiza) el WhatsApp de un contacto. Devuelve (ok, mensaje). Lo usa el chat de Telegram: el número lo escribió el dueño."""
+    import tools_celular
+    nombre = re.sub(r"\s+", " ", (nombre or "").strip())
+    if not nombre or len(nombre) > 60 or nombre.startswith("_"):
+        return False, "El nombre no es válido (máx. 60 letras)."
+    t = tools_celular._telefono(numero)
+    if not t or es_ejemplo("whatsapp", t):
+        return False, "El número no parece válido. Ejemplo: 300 1234567-Mamá"
+    try:
+        crudo = json.loads(archivo().read_text(encoding="utf-8-sig")) if archivo().exists() else {}
+        if not isinstance(crudo, dict):
+            crudo = {}
+    except json.JSONDecodeError:
+        return False, "contactos.json tiene un error de formato; arréglalo antes de agregar contactos."
+    clave = next((k for k in crudo if not k.startswith("_") and apps_index._norm(k) == apps_index._norm(nombre)), nombre)
+    entrada = crudo.get(clave) if isinstance(crudo.get(clave), dict) else {}
+    antes = entrada.get("whatsapp")
+    entrada["whatsapp"] = "+" + t
+    crudo[clave] = entrada
+    tmp = archivo().with_suffix(".tmp")
+    tmp.write_text(json.dumps(crudo, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, archivo())
+    return True, (f"Actualicé a {clave}: +{t}." if antes else f"Listo, agregué a {clave} con +{t}.")
+
+
 def _alias(d: dict) -> list:
     a = d.get("alias", [])
     return [a] if isinstance(a, str) else [x for x in a if isinstance(x, str)]

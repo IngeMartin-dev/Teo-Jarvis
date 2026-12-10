@@ -2032,6 +2032,46 @@ class TestTelegramCelular(unittest.TestCase):
         self.assertTrue(bot.atender(self.msg(document={"file_name": "virus.exe", "file_id": "A", "file_size": 10})))
         self.assertIn("contactos.json", env[-1])
 
+    def _con_libreta(self):
+        import tempfile, pathlib
+        d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup)
+        p = mock.patch.object(config, "CONTACTOS_FILE", pathlib.Path(d.name) / "c.json", create=True); p.start(); self.addCleanup(p.stop)
+
+    def test_agrega_contacto_en_dos_pasos(self):
+        import contactos
+        self._con_libreta()
+        bot, ordenes, env, _l, _a = self.hacer()
+        self.assertTrue(bot.atender(self.msg("agrégame WhatsApp")))
+        self.assertIn("300 1234567-Mamá", env[-1])
+        self.assertTrue(bot.atender(self.msg("300 1234567-Mamá")))
+        self.assertIn("agregué a Mamá con +573001234567", env[-1])
+        self.assertEqual(contactos.resolver("mamá", "whatsapp")[0], "+573001234567")
+        self.assertEqual(ordenes, [])
+
+    def test_agrega_contacto_en_un_solo_mensaje_y_actualiza(self):
+        import contactos
+        self._con_libreta()
+        bot, ordenes, env, _l, _a = self.hacer()
+        self.assertTrue(bot.atender(self.msg("agrega whatsapp 311 222 3333 - Ana Pérez")))
+        self.assertTrue(bot.atender(self.msg("/agregar +57 311 999 8888-ana pérez")))
+        self.assertIn("Actualicé a Ana Pérez", env[-1])
+        self.assertEqual(contactos.resolver("ana pérez", "whatsapp")[0], "+573119998888")
+        self.assertEqual(ordenes, [])
+
+    def test_numero_con_guion_suelto_sin_pedirlo_no_agrega(self):
+        self._con_libreta()
+        bot, ordenes, env, _l, _a = self.hacer()
+        bot.atender(self.msg("300 1234567-Mamá"))                  # sin «agrégame» antes: va al modelo como cualquier frase
+        self.assertEqual(ordenes, ["300 1234567-Mamá"])
+
+    def test_numero_invalido_y_otras_ordenes_de_agregar(self):
+        self._con_libreta()
+        bot, ordenes, env, _l, _a = self.hacer()
+        bot.atender(self.msg("agrégame whatsapp 123456-Pepe"))
+        self.assertIn("no parece válido", env[-1])
+        bot.atender(self.msg("agrega un recordatorio para mañana"))
+        self.assertEqual(ordenes, ["agrega un recordatorio para mañana"])
+
     def test_obedece_solo_a_tu_chat(self):
         bot, ordenes, env, _l, _a = self.hacer()
         self.assertTrue(bot.atender(self.msg("abre chrome")))
