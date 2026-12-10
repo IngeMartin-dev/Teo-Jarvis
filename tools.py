@@ -502,7 +502,7 @@ _GRUPOS = [
      {"leer_whatsapp"}),
     (("celular", "teléfono", "telefono", "móvil", "movil", "android", "mi cel", "en el cel"),
      {"celular_estado", "celular_conectar", "celular_emparejar", "celular_abrir_app", "celular_abrir_url", "celular_whatsapp",
-      "celular_llamar", "celular_ver", "celular_tocar", "celular_escribir", "celular_tecla", "celular_deslizar"}),
+      "celular_llamar", "celular_contactos", "celular_sms", "celular_ver", "celular_tocar", "celular_escribir", "celular_tecla", "celular_deslizar"}),
     (("mouse", "ratón", "raton", "clic", "click", "haz clic", "teclado", "escribe", "teclea", "tecla", "scroll",
       "desplaza", "botón", "boton", "pulsa", "presiona", "controla", "pestaña", "ventana", "cursor",
       "icono", "ícono", "dale", "toca", "donde dice", "ve a "),

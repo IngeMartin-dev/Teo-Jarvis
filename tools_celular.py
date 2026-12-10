@@ -344,8 +344,72 @@ def _telefono_en_memoria(nombre: str):
     return None
 
 
-def _numero(destino: str):
-    """(número con indicativo, error). Acepta número, o nombre de contactos.json / de la memoria."""
+_agenda_cache = {"t": 0.0, "datos": None}
+
+
+def _agenda_celular():
+    """[(nombre, número)] de la agenda del propio celular (Contactos), por ADB. None si no se pudo leer."""
+    if _agenda_cache["datos"] is not None and time.time() - _agenda_cache["t"] < 60:
+        return _agenda_cache["datos"]
+    c, out = _shell("content", "query", "--uri", "content://com.android.contacts/data/phones", "--projection", "display_name:data1")
+    if c != 0 or "Error" in out[:200] or "Exception" in out[:200]:
+        return None
+    datos = []
+    for linea in out.splitlines():
+        m = re.match(r"Row:\s*\d+\s+display_name=(.*?),\s*data1=(.*)$", linea.strip())
+        if m and m.group(1).strip() and m.group(2).strip():
+            datos.append((m.group(1).strip(), m.group(2).strip()))
+    _agenda_cache.update(t=time.time(), datos=datos)
+    return datos
+
+
+def _buscar_en_agenda(nombre: str):
+    """(número con indicativo, error) buscando el nombre en los Contactos del celular. (None, None) si no está."""
+    agenda = _agenda_celular()
+    if agenda is None:
+        return None, None
+    q = _norm(nombre)
+    if not q:
+        return None, None
+    personas = {}
+    for n, tel in agenda:
+        personas.setdefault(_norm(n), (n, []))[1].append(tel)
+    exactos = [k for k in personas if k == q]
+    candidatos = exactos or [k for k in personas if all(t in k.split() for t in q.split())]
+    if len(candidatos) > 1:
+        nombres = ", ".join(personas[k][0] for k in candidatos[:6])
+        return None, f"Hay varios contactos en tu celular que coinciden con «{nombre}»: {nombres}. Dime cuál."
+    if not candidatos:
+        return None, None
+    for tel in personas[candidatos[0]][1]:
+        if (t := _telefono(tel)):
+            return t, None
+    return None, f"«{personas[candidatos[0]][0]}» está en tus contactos pero sin un número válido."
+
+
+def celular_contactos(buscar: str = "") -> str:
+    """Busca en los Contactos del celular (solo muestra nombres y los últimos 4 dígitos)."""
+    if (m := _permiso()):
+        return m
+    _s, err = _serie()
+    if err:
+        return err
+    agenda = _agenda_celular()
+    if agenda is None:
+        return "No pude leer los contactos del celular (el sistema no lo permitió por ADB)."
+    q = _norm(buscar)
+    vistos, filas = set(), []
+    for n, tel in agenda:
+        if (not q or all(t in _norm(n).split() or t in _norm(n) for t in q.split())) and (n, tel) not in vistos:
+            vistos.add((n, tel))
+            filas.append(f"{n} (…{re.sub(chr(92) + 'D', '', tel)[-4:]})")
+    if not filas:
+        return f"No encontré «{buscar}» en los contactos del celular." if q else "La agenda del celular está vacía."
+    return f"{len(filas)} contacto(s): " + "; ".join(filas[:15]) + ("…" if len(filas) > 15 else "")
+
+
+def _numero(destino: str, permitir_vacio: bool = False):
+    """(número con indicativo, error). Acepta un número, un nombre de contactos.json o de la memoria, o uno de los Contactos del celular."""
     t = _telefono(destino)
     if t:
         return t, None
@@ -357,6 +421,11 @@ def _numero(destino: str):
     t = _telefono_en_memoria(destino)
     if t:
         return t, None
+    t, err = _buscar_en_agenda(destino)
+    if err or t:
+        return t, err
+    if permitir_vacio:
+        return None, None
     return None, f"No tengo el número de «{destino}». Dímelo o guárdalo con guardar_contacto."
 
 
@@ -472,16 +541,55 @@ def celular_deslizar(direccion: str) -> str:
 
 
 # ------------------------------ WhatsApp y llamadas ------------------------------
+def _whatsapp_por_busqueda(destino: str, mensaje: str) -> str:
+    """Sin número: abre WhatsApp, busca el nombre, comprueba que el chat es el correcto y escribe. (Sin tildes: Android no deja.)"""
+    r = celular_abrir_app("whatsapp")
+    if not r.startswith("Abrí"):
+        return r
+    time.sleep(2.5)
+    pasos = [("el ícono de la lupa para buscar, arriba", None),
+             (None, destino),
+             (f"el primer contacto o chat de la lista de resultados que se llame «{destino}»", None)]
+    for que, texto in pasos:
+        r = _tocar(que, True) if que else celular_escribir(texto)
+        if que and not r.startswith("Toqué"):
+            return f"No encontré a «{destino}» en WhatsApp: {r}"
+        time.sleep(1.5)
+    try:
+        import vision
+        b64, _w, _h = _jpeg_b64(_captura_png()[0])
+        ok = vision.preguntar(b64, f"¿La pantalla muestra un chat abierto con «{destino}» (su nombre arriba) y una barra para escribir "
+                                   "mensajes? Responde solo SÍ o NO.")
+    except Exception:
+        return f"Abrí WhatsApp y busqué a «{destino}», pero no pude comprobar que el chat fuera el correcto, así que no envié nada."
+    if "s" not in ok.lower()[:3] or "no" in ok.lower()[:3]:
+        return f"No estoy seguro de que el chat abierto sea el de «{destino}», así que no envié nada."
+    for que in ("la barra para escribir mensajes de abajo",):
+        if not (r := _tocar(que, True)).startswith("Toqué"):
+            return f"No pude escribir en el chat de {destino}: {r}"
+    celular_escribir(mensaje)
+    time.sleep(0.8)
+    r = _tocar("el botón verde de enviar mensaje (flecha de avión de papel)", True)
+    if not r.startswith("Toqué"):
+        return f"Dejé el mensaje escrito en el chat de {destino} pero no logré enviarlo: {r}"
+    return f"Envié el WhatsApp a {destino} desde el celular (sin tildes ni ñ, que Android no deja escribir por este medio)."
+
+
 def celular_whatsapp(destino: str, mensaje: str) -> str:
-    """Manda un WhatsApp DESDE EL CELULAR a un contacto (nombre de contactos.json) o número con indicativo."""
+    """Manda un WhatsApp DESDE EL CELULAR a un contacto (de contactos.json, de la agenda del celular o por nombre en WhatsApp) o a un número."""
     if (m := _permiso()):
         return m
     destino, mensaje = (destino or "").strip(), (mensaje or "").strip()
     if not destino or len(destino) > 60 or not mensaje or len(mensaje) > 1000:
         return "Necesito un contacto (o número) y un mensaje de máximo 1000 caracteres."
-    num, err = _numero(destino)
+    _s, err = _serie()
     if err:
         return err
+    num, err = _numero(destino, permitir_vacio=True)
+    if err:
+        return err
+    if not num:
+        return _whatsapp_por_busqueda(destino, mensaje)
     c, out = _shell("am", "start", "-a", "android.intent.action.VIEW", "-p", "com.whatsapp",
                     "-d", f"whatsapp://send?phone={num}&text={quote(mensaje)}")
     if c != 0 or "Error" in out:
@@ -491,6 +599,27 @@ def celular_whatsapp(destino: str, mensaje: str) -> str:
     if not r.startswith("Toqué"):
         return f"Dejé el mensaje escrito en el chat de {destino} pero no logré enviarlo: {r}"
     return f"Envié el WhatsApp a {destino} desde el celular."
+
+
+def celular_sms(destino: str, mensaje: str) -> str:
+    """Manda un SMS normal (no WhatsApp) desde el celular a un contacto o número."""
+    if (m := _permiso()):
+        return m
+    destino, mensaje = (destino or "").strip(), (mensaje or "").strip()
+    if not destino or len(destino) > 60 or not mensaje or len(mensaje) > 500:
+        return "Necesito un contacto (o número) y un mensaje de máximo 500 caracteres."
+    _s, err = _serie()
+    if err:
+        return err
+    num, err = _numero(destino)
+    if err or not num:
+        return err or f"No tengo el número de «{destino}». Dímelo."
+    c, out = _shell("am", "start", "-a", "android.intent.action.SENDTO", "-d", f"sms:+{num}", "--es", "sms_body", mensaje)
+    if c != 0 or "Error" in out:
+        return f"No pude abrir los mensajes: {out[:120]}"
+    time.sleep(3)
+    r = _tocar("el botón de enviar el mensaje (flecha o avión de papel)", True)
+    return f"Envié el SMS a {destino}." if r.startswith("Toqué") else f"Dejé el SMS escrito pero no logré enviarlo: {r}"
 
 
 def celular_llamar(destino: str) -> str:
@@ -508,6 +637,10 @@ def celular_llamar(destino: str) -> str:
         if err:
             return err
         t = _telefono(v or "") or _telefono_en_memoria(destino)
+    if not t:
+        t, err = _buscar_en_agenda(destino)
+        if err:
+            return err
     if not t:
         return f"No tengo el número de «{destino}». Dímelo o guárdalo con guardar_contacto."
     c, out = _shell("am", "start", "-a", "android.intent.action.CALL", "-d", f"tel:+{t}")
@@ -527,7 +660,9 @@ SPEC = [
     _t("celular_emparejar", "Empareja el celular por Wi-Fi una sola vez (dirección IP:puerto y código de 6 dígitos)", {"direccion": S, "codigo": S}, ["direccion", "codigo"]),
     _t("celular_abrir_app", "Abre una app EN EL CELULAR por su nombre (WhatsApp, Instagram, YouTube, Spotify, Ajustes, Cámara...). Úsala cuando el usuario diga «en el celular»", {"nombre": S}, ["nombre"]),
     _t("celular_abrir_url", "Abre una página web en el celular", {"url": S}, ["url"]),
-    _t("celular_whatsapp", "Manda un WhatsApp DESDE EL CELULAR a un contacto o número (solo si el usuario lo pide en su mensaje)", {"destino": S, "mensaje": S}, ["destino", "mensaje"]),
+    _t("celular_whatsapp", "Manda un WhatsApp DESDE EL CELULAR a un contacto (de contactos.json, de la agenda del celular, o buscándolo por nombre en WhatsApp) o a un número (solo si el usuario lo pide en su mensaje)", {"destino": S, "mensaje": S}, ["destino", "mensaje"]),
+    _t("celular_contactos", "Busca en los Contactos del propio celular (nombres y últimos 4 dígitos). Sin texto lista los primeros", {"buscar": S}, []),
+    _t("celular_sms", "Manda un SMS normal desde el celular a un contacto o número (solo si el usuario lo pide en su mensaje)", {"destino": S, "mensaje": S}, ["destino", "mensaje"]),
     _t("celular_llamar", "Hace una llamada telefónica normal desde el celular a un contacto o número (solo si el usuario lo pide en su mensaje)", {"destino": S}, ["destino"]),
     _t("celular_ver", "Mira la pantalla del celular y dice qué hay, o responde una pregunta sobre ella", {"pregunta": S}, []),
     _t("celular_tocar", "Toca en el celular lo que se describa, mirando su pantalla («el botón de enviar», «el chat de Ana»)", {"descripcion": S}, ["descripcion"]),

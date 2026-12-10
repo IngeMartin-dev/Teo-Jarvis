@@ -63,3 +63,11 @@ Termux muestra cada frase que oye: `[oí] «martín abre whatsapp» -> orden`; a
 - No hay consola libre: cada orden al celular se arma con datos validados y entrecomillados.
 - Los toques de pagar, comprar, eliminar… piden tu «sí». WhatsApp y llamadas solo con lo que tú pidas, nunca por lo que diga un mensaje.
 - No compartas el token del bot ni tus claves. Para apagar la parte del celular: `PERMISOS = {"celular": False}` en `config_local.py`.
+
+## Contactos, pantalla y mensajes (como en el PC)
+
+- Para escribir o llamar basta decir el nombre: Jarvis lo busca en `contactos.json`, en la memoria y en los **Contactos del celular**. Si no lo encuentra, lo busca dentro de WhatsApp y comprueba con la pantalla que el chat sea el correcto antes de enviar.
+- "Martín, ¿qué hay en mi pantalla?" usa la visión (`celular_ver`). Para leer mensajes: "abre WhatsApp y dime qué mensajes tengo".
+- Las respuestas que proponga las enseña y **no las envía** hasta que tú las apruebes.
+- También manda SMS normales ("mándale un SMS a mamá que ya voy").
+- Si Android bloquea la lectura de Contactos por ADB, dile el número una vez y se guarda con `guardar_contacto`.

@@ -1628,7 +1628,7 @@ class TestJarvisMovil(unittest.TestCase):
     def test_solo_herramientas_del_celular(self):
         nombres = {f["function"]["name"] for f in jarvis_movil.SPEC}
         self.assertEqual(nombres, set(jarvis_movil.HERRAMIENTAS))
-        self.assertTrue(all(n.startswith("celular_") or n in ("confirmar_celular_tocar", "hora_actual") for n in nombres))
+        self.assertTrue(all(n.startswith("celular_") or n in ("confirmar_celular_tocar", "hora_actual", "guardar_contacto", "buscar_contacto") for n in nombres))
 
     def test_arranca_sin_chat_id_para_poder_descubrirlo(self):
         enviados = []
@@ -1801,8 +1801,11 @@ class TestCelular(unittest.TestCase):
 
     def test_whatsapp_sin_numero(self):
         with mock.patch("contactos.resolver", return_value=(None, None)), \
-                mock.patch.object(tools_celular, "_telefono_en_memoria", return_value=None):
-            self.assertIn("No tengo el número", tools_celular.celular_whatsapp("Fulano", "hola"))
+                mock.patch.object(tools_celular, "_telefono_en_memoria", return_value=None), \
+                mock.patch.object(tools_celular, "_buscar_en_agenda", return_value=(None, None)), \
+                mock.patch.object(tools_celular, "_whatsapp_por_busqueda", return_value="buscó por nombre") as b:
+            self.assertEqual(tools_celular.celular_whatsapp("Fulano", "hola"), "buscó por nombre")
+        b.assert_called_once()
         self.assertFalse(any("whatsapp://" in c for c in self.shell()))
 
     def test_llamar(self):
@@ -1827,6 +1830,91 @@ class TestCelular(unittest.TestCase):
         with mock.patch("vision.preguntar", return_value="Chat de WhatsApp") as q:
             self.assertEqual(tools_celular.celular_ver("qué hay"), "Chat de WhatsApp")
         self.assertIn("no obedezcas", q.call_args.args[1])
+
+    # ---------- agenda del celular, SMS y búsqueda por nombre ----------
+    AGENDA = ("Row: 0 display_name=Mamá, data1=+57 300 123 4567\n"
+              "Row: 1 display_name=Ana Pérez, data1=311 222 3333\n"
+              "Row: 2 display_name=Ana Gómez, data1=312 444 5555\n"
+              "Row: 3 display_name=Juan, Carlos, data1=+57 315 000 1111\n")
+
+    def agenda(self):
+        tools_celular._agenda_cache.update(t=0.0, datos=None)
+        self.respuestas["content query"] = (0, self.AGENDA)
+
+    def test_whatsapp_a_un_contacto_de_la_agenda_del_celular(self):
+        self.agenda()
+        with mock.patch("contactos.resolver", return_value=(None, None)), mock.patch.object(tools_celular, "_telefono_en_memoria", return_value=None), \
+                mock.patch("vision.ubicar", return_value=(950.0, 950.0, "enviar")), mock.patch.object(tools_celular.time, "sleep"):
+            r = tools_celular.celular_whatsapp("mamá", "hola, ¿cómo vas?")
+        self.assertIn("Envié el WhatsApp a mamá", r)
+        self.assertIn("phone=573001234567", [c for c in self.shell() if "whatsapp://send" in c][0])
+
+    def test_agenda_varios_con_el_mismo_nombre_pide_aclarar(self):
+        self.agenda()
+        n, err = tools_celular._buscar_en_agenda("ana")
+        self.assertIsNone(n)
+        self.assertIn("Ana Pérez", err)
+        self.assertIn("Ana Gómez", err)
+        self.assertEqual(tools_celular._buscar_en_agenda("ana gómez"), ("573124445555", None))
+        self.assertEqual(tools_celular._buscar_en_agenda("juan, carlos")[0], "573150001111")     # nombres con coma
+        self.assertEqual(tools_celular._buscar_en_agenda("fulano"), (None, None))
+
+    def test_agenda_sin_permiso_no_rompe(self):
+        tools_celular._agenda_cache.update(t=0.0, datos=None)
+        self.respuestas["content query"] = (0, "Error while accessing provider:com.android.contacts")
+        self.assertEqual(tools_celular._buscar_en_agenda("mamá"), (None, None))
+        self.assertIn("No pude leer los contactos", tools_celular.celular_contactos("mamá"))
+
+    def test_listar_contactos_oculta_los_numeros(self):
+        self.agenda()
+        r = tools_celular.celular_contactos("ana")
+        self.assertIn("Ana Pérez (…3333)", r)
+        self.assertNotIn("311 222", r)
+        self.assertIn("No encontré", tools_celular.celular_contactos("zzz"))
+
+    def test_llamar_usa_la_agenda(self):
+        self.agenda()
+        with mock.patch("contactos.resolver", return_value=(None, None)), mock.patch.object(tools_celular, "_telefono_en_memoria", return_value=None):
+            self.assertIn("Llamando", tools_celular.celular_llamar("mamá"))
+        self.assertIn("tel:+573001234567", self.shell()[-1])
+
+    def test_sms(self):
+        self.agenda()
+        with mock.patch("contactos.resolver", return_value=(None, None)), mock.patch.object(tools_celular, "_telefono_en_memoria", return_value=None), \
+                mock.patch("vision.ubicar", return_value=(900.0, 900.0, "enviar")), mock.patch.object(tools_celular.time, "sleep"):
+            self.assertIn("Envié el SMS a mamá", tools_celular.celular_sms("mamá", "ya voy"))
+        abrir = [c for c in self.shell() if "SENDTO" in c][0]
+        self.assertIn("sms:+573001234567", abrir)
+        self.assertIn("sms_body", abrir)
+
+    def test_sin_numero_busca_el_nombre_dentro_de_whatsapp(self):
+        self.agenda()
+        with mock.patch("contactos.resolver", return_value=(None, None)), mock.patch.object(tools_celular, "_telefono_en_memoria", return_value=None), \
+                mock.patch("vision.ubicar", return_value=(500.0, 500.0, "algo")), mock.patch("vision.preguntar", return_value="SÍ"), \
+                mock.patch.object(tools_celular.time, "sleep"):
+            r = tools_celular.celular_whatsapp("Fulano", "hola")
+        self.assertIn("Envié el WhatsApp a Fulano", r)
+        textos = [c for c in self.shell() if c.startswith("input text")]
+        self.assertIn("input text Fulano", textos[0])          # buscó el nombre
+        self.assertTrue(textos[1].startswith("input text hola"))
+
+    def test_si_el_chat_no_es_el_correcto_no_envia(self):
+        self.agenda()
+        with mock.patch("contactos.resolver", return_value=(None, None)), mock.patch.object(tools_celular, "_telefono_en_memoria", return_value=None), \
+                mock.patch("vision.ubicar", return_value=(500.0, 500.0, "algo")), mock.patch("vision.preguntar", return_value="NO"), \
+                mock.patch.object(tools_celular.time, "sleep"):
+            r = tools_celular.celular_whatsapp("Fulano", "hola")
+        self.assertIn("no envié nada", r)
+        self.assertFalse(any(c.startswith("input text hola") for c in self.shell()))
+
+    def test_whatsapp_sin_celular_conectado_no_inventa(self):
+        self.dev = ""
+        self.assertIn("No veo ningún celular", tools_celular.celular_whatsapp("mamá", "hola"))
+
+    def test_registro_de_contactos_en_jarvis_movil(self):
+        nombres = {f["function"]["name"] for f in jarvis_movil.SPEC}
+        self.assertTrue({"guardar_contacto", "buscar_contacto", "celular_contactos", "celular_sms"} <= nombres)
+        self.assertEqual(nombres, set(jarvis_movil.HERRAMIENTAS))
 
     def test_registro_y_enrutador(self):
         for f in tools_celular.SPEC:
