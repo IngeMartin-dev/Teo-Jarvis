@@ -189,7 +189,10 @@ def buscar_contacto(nombre: str = "") -> str:
     try:
         if not nombre.strip():
             c = cargar()
-            return ("Contactos: " + ", ".join(c)) if c else "No hay contactos guardados todavía."
+            if not c:
+                return "No hay contactos guardados todavía."
+            filas = [f"{n} ({_ocultar('whatsapp', str(d['whatsapp']))})" if d.get("whatsapp") else n for n, d in c.items()]
+            return f"Contactos de Jarvis ({len(c)}): " + ", ".join(filas)
         n, d, amb = buscar(nombre)
     except ValueError as e:
         return str(e)

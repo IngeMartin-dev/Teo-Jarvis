@@ -712,7 +712,7 @@ SPEC = [
     _t("celular_abrir_app", "Abre una app EN EL CELULAR por su nombre (WhatsApp, Instagram, YouTube, Spotify, Ajustes, Cámara...). Úsala cuando el usuario diga «en el celular»", {"nombre": S}, ["nombre"]),
     _t("celular_abrir_url", "Abre una página web en el celular", {"url": S}, ["url"]),
     _t("celular_whatsapp", "Manda un WhatsApp DESDE EL CELULAR a un contacto (de contactos.json, de la agenda del celular, o buscándolo por nombre en WhatsApp) o a un número (solo si el usuario lo pide en su mensaje)", {"destino": S, "mensaje": S}, ["destino", "mensaje"]),
-    _t("celular_contactos", "Busca en los Contactos del propio celular (nombres y últimos 4 dígitos). Sin texto lista los primeros", {"buscar": S}, []),
+    _t("celular_contactos", "SOLO si el usuario pide la agenda de la app Teléfono del celular. NO son los contactos que él agregó a Jarvis para WhatsApp (esos se ven con buscar_contacto)", {"buscar": S}, []),
     _t("celular_sms", "Manda un SMS normal desde el celular a un contacto o número (solo si el usuario lo pide en su mensaje)", {"destino": S, "mensaje": S}, ["destino", "mensaje"]),
     _t("celular_llamar", "Llama por WhatsApp a un contacto o número (solo si el usuario lo pide en su mensaje). Con por=\"telefono\" hace una llamada normal del celular", {"destino": S, "por": {"type": "string", "enum": ["whatsapp", "telefono"]}}, ["destino"]),
     _t("celular_ver", "Mira la pantalla del celular y dice qué hay, o responde una pregunta sobre ella", {"pregunta": S}, []),

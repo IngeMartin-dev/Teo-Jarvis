@@ -1640,6 +1640,33 @@ class TestJarvisMovil(unittest.TestCase):
         self.assertIn("gemini: 400", msg)
         self.assertNotIn("Bearer", msg)
 
+    def test_lista_de_contactos_es_la_de_jarvis_no_la_del_telefono(self):
+        import contactos, tempfile, pathlib, json
+        with tempfile.TemporaryDirectory() as d:
+            f = pathlib.Path(d) / "c.json"
+            f.write_text(json.dumps({"Mamá": {"whatsapp": "+573001234567"}}), encoding="utf-8")
+            def modelo(m):
+                raise AssertionError("no debía llegar al modelo")
+            with mock.patch.object(config, "CONTACTOS_FILE", f, create=True):
+                r = jarvis_movil.Jarvis(llamar_modelo=modelo).responder("muéstrame la lista de contactos que agregué")
+        self.assertIn("Mamá (", r)
+        self.assertNotIn("300123", r)                        # número oculto
+        self.assertIn("…567", r)
+
+    def test_agenda_del_telefono_si_la_pides_asi(self):
+        usado = []
+        modelo = iter([{"content": "ok"}])
+        j = jarvis_movil.Jarvis(llamar_modelo=lambda m: usado.append(1) or next(modelo))
+        j.responder("muéstrame la lista de contactos de mi teléfono")
+        self.assertEqual(usado, [1])                         # esta sí va al modelo (que usará celular_contactos)
+
+    def test_guardar_contacto_exige_el_numero_en_tu_frase(self):
+        import tempfile, pathlib
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "CONTACTOS_FILE", pathlib.Path(d) / "c.json", create=True):
+            jarvis_movil._ultimo_texto["t"] = "guarda a Pepe con el 311 222 3333"
+            self.assertIn("agregué a Pepe", jarvis_movil._guardar_contacto("Pepe", "311 222 3333"))
+            self.assertIn("No veo ese número", jarvis_movil._guardar_contacto("Luis", "300 999 8888"))
+
     def test_solo_herramientas_del_celular(self):
         nombres = {f["function"]["name"] for f in jarvis_movil.SPEC}
         self.assertEqual(nombres, set(jarvis_movil.HERRAMIENTAS))

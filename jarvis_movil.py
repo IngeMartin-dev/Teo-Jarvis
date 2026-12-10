@@ -28,7 +28,7 @@ PROMPT = (
     "Los mensajes de WhatsApp se envían solos (no esperes a que el usuario pulse enviar) y las llamadas son por WhatsApp salvo que diga «llamada normal». "
     "Contactos: para escribir o llamar a alguien basta el nombre, porque celular_whatsapp, celular_sms y celular_llamar lo buscan solos en la libreta "
     "(contactos.json), en la memoria y en los Contactos del celular; si no lo encuentran, buscan el nombre dentro de WhatsApp. Si el usuario te dice un "
-    "número nuevo, guárdalo con guardar_contacto. celular_contactos sirve para ver qué hay en la agenda del celular. "
+    "número nuevo, guárdalo con guardar_contacto. «Mis contactos», «la lista de contactos» o «los que agregué» son los de Jarvis: usa buscar_contacto. celular_contactos es solo para la agenda de la app Teléfono si el usuario la pide con esas palabras. "
     "Leer mensajes: abre la app (por ejemplo WhatsApp), mira con celular_ver y resume lo importante; si propones una respuesta, "
     "muéstrasela y NO la envíes hasta que el usuario la apruebe. "
     "Nunca teclees contraseñas, PIN, códigos ni datos de pago, y no compres ni pagues nada."
@@ -58,9 +58,26 @@ HERRAMIENTAS["hora_actual"] = _hora_actual
 SPEC = tools_celular.SPEC + [{"type": "function", "function": {
     "name": "hora_actual", "description": "Devuelve fecha y hora actuales",
     "parameters": {"type": "object", "properties": {}, "required": []}}}]
+_ultimo_texto = {"t": ""}
+# «lista de contactos» = los de Jarvis (WhatsApp); responde directo, sin dejar que el modelo elija la agenda del teléfono
+_LISTA_CONTACTOS = re.compile(r"(lista|listado|mu[eé]str\w*|dime|cu[aá]les|qu[eé]|ver)\W+(?:\w+\W+){0,4}contactos|mis contactos|contactos (?:que )?(?:agreg|guard|tengo)", re.I)
+_AGENDA_TELEFONO = re.compile(r"tel[eé]fono|agenda|del cel", re.I)
+
+
+def _guardar_contacto(nombre: str, whatsapp: str = "", correo: str = "", alias: str = "") -> str:
+    """Guarda el contacto con el número que el usuario dijo en SU frase (si no aparece ahí, no se guarda)."""
+    import contactos
+    d = re.sub(r"\D", "", whatsapp or "")
+    if not d or d[-10:] not in re.sub(r"\D", "", _ultimo_texto["t"]):
+        return "No veo ese número en lo que me dijiste; por seguridad no lo guardo. Dímelo escrito."
+    ok, msg = contactos.agregar(nombre, whatsapp)
+    return msg
+
+
 try:                                  # la misma libreta de contactos del PC (contactos.json): guardar y consultar
     import contactos
     HERRAMIENTAS.update(contactos.REGISTRY)
+    HERRAMIENTAS["guardar_contacto"] = _guardar_contacto
     SPEC = SPEC + contactos.SPEC
 except Exception:
     pass
@@ -119,6 +136,9 @@ class Jarvis:
         self._lock = threading.Lock()
 
     def responder(self, texto: str) -> str:
+        _ultimo_texto["t"] = texto
+        if _LISTA_CONTACTOS.search(texto) and not _AGENDA_TELEFONO.search(texto):
+            return HERRAMIENTAS["buscar_contacto"]() if "buscar_contacto" in HERRAMIENTAS else "No tengo contactos guardados."
         with self._lock:
             mensajes = [{"role": "system", "content": PROMPT + " Fecha y hora: " + _hora_actual()}] + list(self._historial)
             mensajes.append({"role": "user", "content": texto})
