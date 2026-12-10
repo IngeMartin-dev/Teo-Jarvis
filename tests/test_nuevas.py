@@ -1950,6 +1950,32 @@ class TestTelegramCelular(unittest.TestCase):
         m.update(extra)
         return m
 
+    def test_importar_contactos_por_archivo(self):
+        import contactos, tempfile, json, pathlib
+        bot, ordenes, env, llam, _a = self.hacer()
+        with tempfile.TemporaryDirectory() as d:
+            f = pathlib.Path(d) / "c.json"
+            f.write_text(json.dumps({"Mamá": {"whatsapp": "+57 300 123 4567", "alias": ["mami"]},
+                                     "Falso": {"whatsapp": "+57 300 000 0000"}, "_nota": {"x": 1}}), encoding="utf-8")
+            bot._api = lambda m, **k: {"result": {"file_path": "x/c.json"}}
+            bot._enviar = env.append
+            resp = mock.Mock(content=f.read_bytes(), raise_for_status=lambda: None)
+            with mock.patch.object(config, "CONTACTOS_FILE", f.with_name("destino.json"), create=True), \
+                    mock.patch("telegram_bot.requests.get", return_value=resp):
+                self.assertTrue(bot.atender(self.msg(document={"file_name": "contactos.json", "file_id": "A", "file_size": 100})))
+                c = contactos.cargar()
+                self.assertIn("Mamá", c)
+                self.assertNotIn("Falso", c)                              # número de ejemplo (ceros)
+                self.assertNotIn("_nota", c)
+                self.assertEqual(contactos.resolver("mami", "whatsapp")[0], "+57 300 123 4567")
+        self.assertIn("Contactos importados", env[-1])
+        self.assertEqual(ordenes, [])                                     # no pasa por el modelo
+
+    def test_archivo_que_no_es_json_se_rechaza(self):
+        bot, _o, env, _l, _a = self.hacer()
+        self.assertTrue(bot.atender(self.msg(document={"file_name": "virus.exe", "file_id": "A", "file_size": 10})))
+        self.assertIn("contactos.json", env[-1])
+
     def test_obedece_solo_a_tu_chat(self):
         bot, ordenes, env, _l, _a = self.hacer()
         self.assertTrue(bot.atender(self.msg("abre chrome")))

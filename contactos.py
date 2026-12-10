@@ -49,6 +49,38 @@ def cargar() -> dict:
     return {k: v for k, v in datos.items() if not k.startswith("_") and isinstance(v, dict)}
 
 
+def importar(texto: str):
+    """Mezcla el contenido de un contactos.json recibido (p. ej. por Telegram) con el actual. Devuelve (nuevos, actualizados)."""
+    try:
+        recibido = json.loads(texto.lstrip("\ufeff"))
+    except json.JSONDecodeError:
+        raise ValueError("Ese archivo no es un JSON válido.") from None
+    if not isinstance(recibido, dict):
+        raise ValueError("contactos.json debe ser un objeto con un contacto por nombre.")
+    try:
+        actual = cargar()
+    except ValueError:
+        actual = {}
+    nuevos = actualizados = 0
+    for nombre, d in recibido.items():
+        if nombre.startswith("_") or not isinstance(d, dict) or len(nombre) > 80:
+            continue
+        limpio = {k: v for k, v in d.items() if k in CAMPOS and isinstance(v, str) and len(v) <= 120 and not es_ejemplo(k, v)}
+        a = _alias(d)
+        if a:
+            limpio["alias"] = [x for x in a if len(x) <= 80][:10]
+        if not limpio:
+            continue
+        if nombre in actual:
+            actual[nombre].update(limpio)
+            actualizados += 1
+        else:
+            actual[nombre] = limpio
+            nuevos += 1
+    archivo().write_text(json.dumps(actual, ensure_ascii=False, indent=2), encoding="utf-8")
+    return nuevos, actualizados
+
+
 def _alias(d: dict) -> list:
     a = d.get("alias", [])
     return [a] if isinstance(a, str) else [x for x in a if isinstance(x, str)]

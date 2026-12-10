@@ -71,3 +71,6 @@ Termux muestra cada frase que oye: `[oí] «martín abre whatsapp» -> orden`; a
 - Las respuestas que proponga las enseña y **no las envía** hasta que tú las apruebes.
 - También manda SMS normales ("mándale un SMS a mamá que ya voy").
 - Si Android bloquea la lectura de Contactos por ADB, dile el número una vez y se guarda con `guardar_contacto`.
+
+### Pasar tus contactos del PC al celular
+`contactos.json` vive solo en el PC. Para que el celular también los conozca: en Telegram, en el chat con tu bot, **envía el archivo `contactos.json` como documento** (clip → Archivo). Jarvis Móvil lo mezcla con su libreta y responde «Contactos importados…». Solo se aceptan archivos `.json` de hasta 500 KB y solo desde tu chat.

@@ -72,6 +72,10 @@ class BotTelegram:
             return False
         texto = (msg.get("text") or "").strip()
         try:
+            doc = msg.get("document")
+            if doc:
+                self._importar_contactos(doc)
+                return True
             if msg.get("voice") or msg.get("audio"):
                 self._api("sendChatAction", chat_id=self.chat_id, action="typing")
                 texto = self._transcribir(msg.get("voice") or msg.get("audio"))
@@ -132,6 +136,23 @@ class BotTelegram:
             return b.getvalue()
         except Exception:
             return None
+
+    def _importar_contactos(self, doc: dict):
+        """Si mandas tu contactos.json como archivo, lo mezcla con la libreta de este dispositivo (así el celular conoce tus contactos del PC)."""
+        nombre = (doc.get("file_name") or "").lower()
+        if not nombre.endswith(".json") or (doc.get("file_size") or 0) > 500_000:
+            self._enviar("Solo sé importar un archivo contactos.json (máx. 500 KB).")
+            return
+        info = self._api("getFile", file_id=doc["file_id"])["result"]
+        r = requests.get(f"https://api.telegram.org/file/bot{self.token}/{info['file_path']}", timeout=30)
+        r.raise_for_status()
+        import contactos
+        try:
+            nuevos, act = contactos.importar(r.content.decode("utf-8-sig"))
+        except (ValueError, UnicodeDecodeError) as e:
+            self._enviar(f"No pude importar: {e}")
+            return
+        self._enviar(f"Contactos importados: {nuevos} nuevos y {act} actualizados. Ya puedo escribirles desde aquí.")
 
     def _transcribir_voz(self, archivo: dict) -> str:
         """Descarga la nota de voz (OGG/Opus), la pasa a WAV con ffmpeg y la transcribe con el mismo reconocedor de la voz."""
