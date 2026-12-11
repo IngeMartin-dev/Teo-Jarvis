@@ -416,6 +416,11 @@ import tools_google
 TOOLS_SPEC += tools_google.SPEC
 REGISTRY.update(tools_google.REGISTRY)
 
+# ---------- Datos en tiempo real: internet, clima, noticias, divisas, cripto ----------
+import tiempo_real
+TOOLS_SPEC += tiempo_real.SPEC
+REGISTRY.update(tiempo_real.REGISTRY)
+
 # ---------- PC: Microsoft Store, mouse/teclado y WhatsApp ----------
 import tools_pc
 TOOLS_SPEC += tools_pc.SPEC
@@ -466,6 +471,10 @@ REGISTRY.update(llamadas.REGISTRY)
 _BASE = {"abrir_app", "cerrar_app", "instalar_app", "buscar_en_tienda", "abrir_tienda",
          "abrir_url", "ejecutar_rutina", "recordar", "olvidar", "hora_actual", "buscar_contacto", "guardar_contacto"}
 _GRUPOS = [
+    (("clima", "tiempo hace", "va a llover", "llueve", "lluvia", "temperatura", "pronóstico", "pronostico", "noticia", "titular", "dólar", "dolar",
+      "euro", "divisa", "cambio de", "bitcoin", "cripto", "ethereum", "precio", "cotiza", "cuánto vale", "cuanto vale", "cuánto está", "cuanto esta",
+      "busca en internet", "en internet", "googlea", "quién ganó", "quien gano", "resultado", "marcador", "partido", "último", "ultimo", "actual", "hoy en"),
+     {"buscar_en_internet", "clima", "noticias", "cambio_moneda", "cripto"}),
     (("correo", "mail", "gmail", "drive", "agenda", "calendar", "calendario", "reunión", "reunion",
       "evento", "agend", "plan", "cita", "envía", "envia", "enviar"),
      {"ver_correos", "leer_correo", "enviar_correo", "confirmar_envio", "cancelar_envio", "plan_del_dia",
@@ -502,7 +511,7 @@ _GRUPOS = [
      {"leer_whatsapp"}),
     (("celular", "teléfono", "telefono", "móvil", "movil", "android", "mi cel", "en el cel"),
      {"celular_estado", "celular_conectar", "celular_emparejar", "celular_abrir_app", "celular_abrir_url", "celular_whatsapp",
-      "celular_llamar", "celular_contactos", "celular_sms", "celular_ver", "celular_tocar", "celular_escribir", "celular_tecla", "celular_deslizar"}),
+      "celular_llamar", "celular_info", "celular_contactos", "celular_sms", "celular_ver", "celular_tocar", "celular_escribir", "celular_tecla", "celular_deslizar"}),
     (("mouse", "ratón", "raton", "clic", "click", "haz clic", "teclado", "escribe", "teclea", "tecla", "scroll",
       "desplaza", "botón", "boton", "pulsa", "presiona", "controla", "pestaña", "ventana", "cursor",
       "icono", "ícono", "dale", "toca", "donde dice", "ve a "),

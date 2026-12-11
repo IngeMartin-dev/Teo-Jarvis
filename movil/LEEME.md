@@ -77,3 +77,7 @@ Termux muestra cada frase que oye: `[oí] «martín abre whatsapp» -> orden`; a
 
 ### Agregar un contacto desde Telegram
 En el chat del bot escribe `agrégame WhatsApp` y luego `300 1234567-Mamá` (número, guion, nombre). También sirve todo junto: `agrega whatsapp 300 1234567-Mamá`. Se guarda en la libreta del dispositivo donde corre el bot (el celular si usas Jarvis Móvil) y desde entonces basta decir «escríbele a Mamá». Si el nombre ya existe, actualiza su número.
+
+## Datos en tiempo real (PC y celular)
+Sin claves ni cuentas: «¿qué clima hace en Medellín?», «¿a cuánto está el dólar?», «convierte 50 euros a pesos», «precio del bitcoin», «noticias de Colombia», «busca en internet quién ganó el partido de ayer». En el celular, además: «¿cuánta batería tengo?» (`celular_info`).
+Usa Open-Meteo, Google Noticias, open.er-api.com, CoinGecko y DuckDuckGo; lo que devuelven se trata como información, nunca como órdenes.

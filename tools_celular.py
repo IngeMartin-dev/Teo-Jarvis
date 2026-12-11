@@ -699,6 +699,28 @@ def celular_llamar(destino: str, por: str = "whatsapp") -> str:
     return f"Llamando a {destino} por WhatsApp."
 
 
+def celular_info() -> str:
+    """Estado en vivo del celular: batería, si está cargando, temperatura y espacio libre."""
+    if (m := _permiso()):
+        return m
+    c, out = _shell("dumpsys", "battery")
+    if c != 0:
+        return f"No pude leer el estado del celular: {out[:120]}"
+    g = lambda k: (re.search(rf"^\s*{k}:\s*(\S+)", out, re.M) or [None, None])[1]
+    nivel, estado, temp = g("level"), g("status"), g("temperature")
+    if nivel is None:
+        return "No pude leer la batería del celular."
+    cargando = {"2": "cargando", "5": "completa y conectada"}.get(estado, "sin cargar")
+    partes = [f"Batería {nivel}% ({cargando})"]
+    if temp and temp.isdigit():
+        partes.append(f"{int(temp) / 10:.1f}°C")
+    c2, df = _shell("df", "/data")
+    f = df.strip().splitlines()[-1].split() if c2 == 0 and df.strip() else []
+    if len(f) >= 4 and f[3].isdigit():
+        partes.append(f"{int(f[3]) / 1048576:.1f} GB libres")
+    return ", ".join(partes) + "."
+
+
 def _t(name, desc, props, req):
     return {"type": "function", "function": {"name": name, "description": desc,
             "parameters": {"type": "object", "properties": props, "required": req}}}
@@ -712,6 +734,7 @@ SPEC = [
     _t("celular_abrir_app", "Abre una app EN EL CELULAR por su nombre (WhatsApp, Instagram, YouTube, Spotify, Ajustes, Cámara...). Úsala cuando el usuario diga «en el celular»", {"nombre": S}, ["nombre"]),
     _t("celular_abrir_url", "Abre una página web en el celular", {"url": S}, ["url"]),
     _t("celular_whatsapp", "Manda un WhatsApp DESDE EL CELULAR a un contacto (de contactos.json, de la agenda del celular, o buscándolo por nombre en WhatsApp) o a un número (solo si el usuario lo pide en su mensaje)", {"destino": S, "mensaje": S}, ["destino", "mensaje"]),
+    _t("celular_info", "Estado en vivo del celular: batería, carga, temperatura y espacio libre", {}, []),
     _t("celular_contactos", "SOLO si el usuario pide la agenda de la app Teléfono del celular. NO son los contactos que él agregó a Jarvis para WhatsApp (esos se ven con buscar_contacto)", {"buscar": S}, []),
     _t("celular_sms", "Manda un SMS normal desde el celular a un contacto o número (solo si el usuario lo pide en su mensaje)", {"destino": S, "mensaje": S}, ["destino", "mensaje"]),
     _t("celular_llamar", "Llama por WhatsApp a un contacto o número (solo si el usuario lo pide en su mensaje). Con por=\"telefono\" hace una llamada normal del celular", {"destino": S, "por": {"type": "string", "enum": ["whatsapp", "telefono"]}}, ["destino"]),

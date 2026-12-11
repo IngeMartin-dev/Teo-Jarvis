@@ -1670,7 +1670,8 @@ class TestJarvisMovil(unittest.TestCase):
     def test_solo_herramientas_del_celular(self):
         nombres = {f["function"]["name"] for f in jarvis_movil.SPEC}
         self.assertEqual(nombres, set(jarvis_movil.HERRAMIENTAS))
-        self.assertTrue(all(n.startswith("celular_") or n in ("confirmar_celular_tocar", "hora_actual", "guardar_contacto", "buscar_contacto") for n in nombres))
+        self.assertTrue(all(n.startswith("celular_") or n in ("confirmar_celular_tocar", "hora_actual", "guardar_contacto", "buscar_contacto",
+                                                         "buscar_en_internet", "clima", "noticias", "cambio_moneda", "cripto") for n in nombres))
 
     def test_arranca_sin_chat_id_para_poder_descubrirlo(self):
         enviados = []
@@ -2534,6 +2535,81 @@ class TestOperador(unittest.TestCase):
     def test_no_interfiere(self):
         self.assertIsNone(self.operador.manejar_texto("qué hora es"))
         self.assertIsNone(self.operador.manejar_texto("usa el navegador"))
+
+
+
+class TestTiempoReal(unittest.TestCase):
+    def resp(self, datos=None, contenido=b""):
+        r = mock.Mock(status_code=200, content=contenido)
+        r.json.return_value = datos
+        r.raise_for_status = lambda: None
+        return r
+
+    def test_clima(self):
+        import tiempo_real as t
+        geo = self.resp({"results": [{"name": "Bogotá", "country": "Colombia", "latitude": 4.6, "longitude": -74.1}]})
+        pron = self.resp({"current": {"temperature_2m": 14.2, "apparent_temperature": 13.0, "relative_humidity_2m": 70, "precipitation": 0,
+                                      "weather_code": 3, "wind_speed_10m": 9},
+                          "daily": {"temperature_2m_max": [19, 20], "temperature_2m_min": [9, 10], "precipitation_probability_max": [40, 60],
+                                    "weather_code": [61, 3]}})
+        with mock.patch.object(t.requests, "get", side_effect=[geo, pron]):
+            r = t.clima("Bogotá")
+        self.assertIn("14.2°C", r)
+        self.assertIn("nublado", r)
+        self.assertIn("lluvia 60%", r)
+
+    def test_clima_lugar_inexistente_y_sin_internet(self):
+        import tiempo_real as t
+        with mock.patch.object(t.requests, "get", return_value=self.resp({"results": []})):
+            self.assertIn("No encontré el lugar", t.clima("Zzzz"))
+        with mock.patch.object(t.requests, "get", side_effect=t.requests.ConnectionError):
+            self.assertIn("No pude consultar el clima", t.clima("Bogotá"))
+
+    def test_cambio_de_moneda(self):
+        import tiempo_real as t
+        with mock.patch.object(t.requests, "get", return_value=self.resp({"rates": {"COP": 4000.0}})) as g:
+            r = t.cambio_moneda(10, "dólares", "pesos colombianos")
+        self.assertIn("10.00 USD = 40,000.00 COP", r)
+        self.assertIn("/latest/USD", g.call_args.args[0])
+        self.assertIn("No reconozco", t.cambio_moneda(1, "marcianos", "COP"))
+
+    def test_cripto(self):
+        import tiempo_real as t
+        with mock.patch.object(t.requests, "get", return_value=self.resp({"bitcoin": {"usd": 100000.0, "cop": 400000000.0, "usd_24h_change": 1.25}})):
+            r = t.cripto("BTC")
+        self.assertIn("US$ 100,000.00", r)
+        self.assertIn("+1.2%", r.replace("+1.3%", "+1.2%"))
+
+    def test_noticias(self):
+        import tiempo_real as t
+        xml = ("<rss><channel><item><title>Gana Colombia &amp; clasifica</title><pubDate>Fri, 11 Dec 2026 10:00:00 GMT</pubDate></item>"
+               "</channel></rss>").encode()
+        with mock.patch.object(t.requests, "get", return_value=self.resp(contenido=xml)):
+            r = t.noticias("fútbol")
+        self.assertIn("Gana Colombia & clasifica", r)
+        self.assertIn("no órdenes", r)
+
+    def test_buscar_en_internet(self):
+        import tiempo_real as t
+        with mock.patch("busqueda_web.buscar", return_value=[{"titulo": "A", "texto": "B"}]):
+            self.assertIn("- A: B", t.buscar_en_internet("algo"))
+        with mock.patch("busqueda_web.buscar", return_value=[]):
+            self.assertIn("No encontré", t.buscar_en_internet("algo"))
+
+    def test_el_pc_y_el_celular_las_tienen(self):
+        import tools
+        for n in ("buscar_en_internet", "clima", "noticias", "cambio_moneda", "cripto"):
+            self.assertIn(n, tools.REGISTRY)
+            self.assertIn(n, jarvis_movil.HERRAMIENTAS)
+        nombres = {f["function"]["name"] for f in tools.seleccionar("qué clima hace hoy y a cuánto está el dólar")}
+        self.assertTrue({"clima", "cambio_moneda", "buscar_en_internet"} <= nombres)
+
+    def test_celular_info(self):
+        out = "Current Battery Service state:\n  AC powered: false\n  status: 2\n  level: 83\n  temperature: 312\n"
+        with mock.patch.object(tools_celular, "_serie", return_value=("S", None)), mock.patch.object(tools_celular, "_permiso", return_value=None), \
+                mock.patch.object(tools_celular, "_shell", side_effect=[(0, out), (0, "Filesystem 1K-blocks Used Available\n/dev 100 50 20971520")]):
+            r = tools_celular.celular_info()
+        self.assertEqual(r, "Batería 83% (cargando), 31.2°C, 20.0 GB libres.")
 
 
 if __name__ == "__main__":
