@@ -49,8 +49,8 @@ def _post_groq(url: str, headers: dict, msgs: list, herramientas: list, con_imag
                     raise
                 time.sleep(1.5)
                 continue
-            if r.status_code == 429:
-                _groq_agotado[modelo] = time.time() + _espera_429(r)
+            if r.status_code in (429, 404):   # 429: sin cupo; 404: el modelo ya no existe en Groq -> siguiente modelo
+                _groq_agotado[modelo] = time.time() + (_espera_429(r) if r.status_code == 429 else 3600.0)
                 ultimo_429 = r
                 break  # siguiente modelo
             if r.status_code >= 500 and intento < 2:

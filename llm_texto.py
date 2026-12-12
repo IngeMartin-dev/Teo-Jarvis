@@ -54,7 +54,7 @@ def _consultar(proveedor: str, mensajes: list, timeout: float):
         for modelo in list(getattr(config, "GROQ_MODELS", None) or [config.GROQ_MODEL]):
             r = _openai("https://api.groq.com/openai/v1/chat/completions", config.GROQ_API_KEY, modelo, mensajes,
                         timeout, razonamiento=("gpt-oss" in modelo or "qwen" in modelo))
-            if r.status_code != 429:   # con 429 se prueba el siguiente modelo
+            if r.status_code not in (429, 404):   # con 429 (sin cupo) o 404 (modelo inexistente) se prueba el siguiente
                 break
     if r is None or r.status_code != 200:
         return None

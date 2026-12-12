@@ -1627,17 +1627,42 @@ class TestJarvisMovil(unittest.TestCase):
                 mock.patch.object(config, "OPENROUTER_API_KEY", ""):
             self.assertEqual([p[0] for p in jarvis_movil.proveedores()], ["groq", "gemini"])
 
+    def test_rota_de_modelo_de_groq_cuando_uno_da_429_o_no_existe(self):
+        def r(codigo, cuerpo=None, texto=""):
+            m = mock.Mock(status_code=codigo, text=texto, headers={})
+            m.json.return_value = cuerpo or {"error": {"message": "x"}}
+            return m
+        ok = r(200, {"choices": [{"message": {"content": "hola"}}]})
+        usados = []
+        respuestas = iter([r(429), r(404), ok])
+        def post(url, **k):
+            usados.append(k["json"]["model"])
+            return next(respuestas)
+        jarvis_movil._agotado.clear()
+        with mock.patch.object(config, "GROQ_API_KEY", "a"), mock.patch.object(config, "GEMINI_API_KEY", ""), \
+                mock.patch.object(config, "OPENROUTER_API_KEY", ""), \
+                mock.patch.object(config, "GROQ_MODELS", ["m/uno", "m/dos", "m/tres"], create=True), \
+                mock.patch.object(jarvis_movil.requests, "post", side_effect=post):
+            self.assertEqual(jarvis_movil._llamar_modelo([{"role": "user", "content": "hi"}])["content"], "hola")
+            self.assertEqual(usados, ["m/uno", "m/dos", "m/tres"])
+            # la siguiente vez empieza por el modelo que sí funcionó (los otros quedan al final)
+            self.assertEqual([c[3] for c in jarvis_movil._candidatos()], ["m/tres", "m/uno", "m/dos"])
+        jarvis_movil._agotado.clear()
+
     def test_error_del_modelo_dice_el_motivo(self):
+        jarvis_movil._agotado.clear()
         r429 = mock.Mock(status_code=429); r429.json.return_value = {"error": {"message": "Rate limit reached"}}
         r400 = mock.Mock(status_code=400); r400.json.return_value = [{"error": {"message": "tool schema invalid"}}]
         with mock.patch.object(config, "GROQ_API_KEY", "a"), mock.patch.object(config, "GEMINI_API_KEY", "g"), \
                 mock.patch.object(config, "OPENROUTER_API_KEY", ""), \
+                mock.patch.object(config, "GROQ_MODELS", ["m/uno"], create=True), \
                 mock.patch.object(jarvis_movil.requests, "post", side_effect=[r429, r400]):
             with self.assertRaises(RuntimeError) as cm:
                 jarvis_movil._llamar_modelo([{"role": "user", "content": "hola"}])
         msg = str(cm.exception)
-        self.assertIn("groq: 429 (sin cupo por ahora) - Rate limit reached", msg)
-        self.assertIn("gemini: 400", msg)
+        self.assertIn("groq/uno: 429 (sin cupo por ahora) - Rate limit reached", msg)
+        self.assertIn("gemini/", msg)
+        self.assertIn(": 400", msg)
         self.assertNotIn("Bearer", msg)
 
     def test_lista_de_contactos_es_la_de_jarvis_no_la_del_telefono(self):

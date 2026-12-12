@@ -119,23 +119,53 @@ def _motivo(nombre: str, r) -> str:
     return f"{nombre}: {r.status_code} ({explic}){' - ' + detalle if detalle else ''}"
 
 
+_agotado: dict = {}      # (proveedor, modelo) -> hora hasta la que no se vuelve a probar primero (429 o modelo inexistente)
+
+
+def _candidatos() -> list:
+    """(proveedor, url, clave, modelo, cabeceras) en orden de preferencia. Groq se expande a todos sus modelos de config.GROQ_MODELS;
+    los que fallaron hace poco pasan al final."""
+    res = []
+    for n, url, clave, modelo, cab in proveedores():
+        modelos = list(getattr(config, "GROQ_MODELS", None) or [modelo]) if n == "groq" else [modelo]
+        res += [(n, url, clave, m, cab) for m in modelos]
+    ahora = time.time()
+    libres = [c for c in res if _agotado.get((c[0], c[3]), 0) <= ahora]
+    return libres + [c for c in res if c not in libres]
+
+
+def _espera(r) -> float:
+    try:
+        return min(max(float(r.headers.get("retry-after", 60)), 20.0), 3600.0)
+    except (TypeError, ValueError, AttributeError):
+        return 60.0
+
+
 def _llamar_modelo(mensajes: list) -> dict:
-    """Mensaje del modelo (con posibles tool_calls). Prueba un proveedor tras otro si uno falla o está sin cupo."""
-    provs = proveedores()
-    if not provs:
+    """Mensaje del modelo (con posibles tool_calls). Rota: si un modelo da 429 (sin cupo), 404 (no existe) u otro error,
+    prueba el siguiente modelo de Groq y luego los demás proveedores. Los que fallan se dejan para el final un rato."""
+    cands = _candidatos()
+    if not cands:
         raise RuntimeError("Falta una clave gratuita en .env: GROQ_API_KEY, GEMINI_API_KEY u OPENROUTER_API_KEY.")
     fallos = []
-    for n, url, clave, modelo, cab in provs:
+    for n, url, clave, modelo, cab in cands:
         try:
-            r = requests.post(url, timeout=90, headers={"Authorization": f"Bearer {clave}", **cab}, json={
-                "model": modelo, "temperature": 0, "tools": SPEC, "messages": mensajes})
+            cuerpo = {"model": modelo, "temperature": 0, "tools": SPEC, "messages": mensajes}
+            if n == "groq" and ("gpt-oss" in modelo or "qwen" in modelo):
+                cuerpo["reasoning_effort"] = "low"
+            r = requests.post(url, timeout=90, headers={"Authorization": f"Bearer {clave}", **cab}, json=cuerpo)
+            if r.status_code == 400 and "reasoning_effort" in cuerpo and "reasoning_effort" in str(r.text):
+                cuerpo.pop("reasoning_effort")
+                r = requests.post(url, timeout=90, headers={"Authorization": f"Bearer {clave}", **cab}, json=cuerpo)
             if r.status_code == 200:
                 return r.json()["choices"][0]["message"]
-            fallos.append(_motivo(n, r))
+            if r.status_code in (429, 404):
+                _agotado[(n, modelo)] = time.time() + (_espera(r) if r.status_code == 429 else 3600)
+            fallos.append(_motivo(f"{n}/{modelo.split('/')[-1]}", r))
         except (requests.RequestException, KeyError, ValueError, IndexError) as e:
-            fallos.append(f"{n}: {'sin conexión' if isinstance(e, requests.RequestException) else 'respuesta rara'} ({type(e).__name__})")
+            fallos.append(f"{n}/{modelo.split('/')[-1]}: {'sin conexión' if isinstance(e, requests.RequestException) else 'respuesta rara'} ({type(e).__name__})")
     print("[modelo] " + " | ".join(fallos), flush=True)
-    raise RuntimeError("Ningún modelo respondió ahora. Motivo: " + " | ".join(fallos))
+    raise RuntimeError("Ningún modelo respondió ahora. Motivo: " + " | ".join(f[:90] for f in fallos[:4]))
 
 
 class Jarvis:
