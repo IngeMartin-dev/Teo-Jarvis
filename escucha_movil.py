@@ -36,9 +36,29 @@ def escuchar_una_vez(run=subprocess.run, timeout: int = 25) -> str:
     return lineas[-1].lower() if lineas else ""
 
 
+def limpiar_para_voz(texto: str) -> str:
+    """Quita lo que la voz lee mal: asteriscos, viñetas, paréntesis, enlaces, emojis y símbolos sueltos. Queda texto corrido y natural."""
+    t = texto or ""
+    t = re.sub(r"```.*?```", " ", t, flags=re.S)
+    t = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", t)                  # [texto](enlace) -> texto
+    t = re.sub(r"https?://\S+|www\.\S+", " ", t)
+    t = re.sub(r"(?m)^\s*(?:[-*•·▪►]+|\d+[.)]|#+|>+)\s+", "", t)         # viñetas, títulos y citas al inicio de línea
+    t = t.replace("°C", " grados").replace("°", " grados").replace("%", " por ciento").replace("US$", "dólares ").replace("$", " pesos ")
+    t = re.sub(r"[*_`#~^|\\<>{}\[\]=+]+", " ", t)                       # símbolos de formato
+    t = re.sub(r"\s*[—–]\s*", ", ", t)
+    t = re.sub(r"\s*/\s*", " ", t)
+    t = re.sub(r"[()«»\"“”]", " ", t)                                    # paréntesis y comillas
+    t = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200d]", "", t)   # emojis
+    t = re.sub(r"\s*\n+\s*", ". ", t)
+    t = re.sub(r"\s+([,.;:!?])", r"\1", t)
+    t = re.sub(r"([,.;:])\1+", r"\1", t)
+    t = re.sub(r"[.]\s*,|,\s*[.]", ".", t)
+    return " ".join(t.split()).strip(" ,;")
+
+
 def hablar(texto: str, run=subprocess.run):
     """Lee la respuesta en voz alta con la voz del celular (corta lo muy largo)."""
-    texto = " ".join((texto or "").split())[:500]
+    texto = limpiar_para_voz(texto)[:500]
     if not texto:
         return
     try:

@@ -1701,6 +1701,21 @@ class TestJarvisMovil(unittest.TestCase):
         self.assertEqual(mic.Segmentador().silencio_fin_ms, config.VOZ_SILENCIO_MS)
         self.assertLessEqual(config.VOZ_SILENCIO_MS, 600)
 
+    def test_la_voz_no_lee_simbolos(self):
+        f = escucha_movil.limpiar_para_voz
+        self.assertEqual(f("**El precio del dólar** es **4.000 pesos**."), "El precio del dólar es 4.000 pesos.")
+        self.assertEqual(f("El dólar (USD) cuesta 4.000 — hoy"), "El dólar USD cuesta 4.000, hoy")
+        self.assertEqual(f("- uno\n- dos\n3. tres"), "uno. dos. tres")
+        self.assertEqual(f("Mira [esto](https://x.com/a) y https://y.com ya"), "Mira esto y ya")
+        self.assertEqual(f("Hace 14,2°C y 70% de humedad 😀"), "Hace 14,2 grados y 70 por ciento de humedad")
+        self.assertEqual(f("### Título\n`código` aquí"), "Título. código aquí")
+        self.assertEqual(f(""), "")
+
+    def test_hablar_manda_el_texto_limpio(self):
+        dicho = []
+        escucha_movil.hablar("**Hola** (amigo)", run=lambda cmd, **k: dicho.append(cmd))
+        self.assertEqual(dicho[0][-1], "Hola amigo")
+
     def test_error_del_modelo_dice_el_motivo(self):
         jarvis_movil._agotado.clear()
         r429 = mock.Mock(status_code=429); r429.json.return_value = {"error": {"message": "Rate limit reached"}}
@@ -2631,7 +2646,7 @@ class TestTiempoReal(unittest.TestCase):
                                     "weather_code": [61, 3]}})
         with mock.patch.object(t.requests, "get", side_effect=[geo, pron]):
             r = t.clima("Bogotá")
-        self.assertIn("14.2°C", r)
+        self.assertIn("14,2°C", r)
         self.assertIn("nublado", r)
         self.assertIn("lluvia 60%", r)
 
@@ -2646,7 +2661,7 @@ class TestTiempoReal(unittest.TestCase):
         import tiempo_real as t
         with mock.patch.object(t.requests, "get", return_value=self.resp({"rates": {"COP": 4000.0}})) as g:
             r = t.cambio_moneda(10, "dólares", "pesos colombianos")
-        self.assertIn("10.00 USD = 40,000.00 COP", r)
+        self.assertIn("10,00 USD son 40.000,00 COP", r)
         self.assertIn("/latest/USD", g.call_args.args[0])
         self.assertIn("No reconozco", t.cambio_moneda(1, "marcianos", "COP"))
 
@@ -2654,8 +2669,9 @@ class TestTiempoReal(unittest.TestCase):
         import tiempo_real as t
         with mock.patch.object(t.requests, "get", return_value=self.resp({"bitcoin": {"usd": 100000.0, "cop": 400000000.0, "usd_24h_change": 1.25}})):
             r = t.cripto("BTC")
-        self.assertIn("US$ 100,000.00", r)
-        self.assertIn("+1.2%", r.replace("+1.3%", "+1.2%"))
+        self.assertIn("100.000,00 dólares", r)
+        self.assertIn("400.000.000 pesos", r)
+        self.assertIn("subió 1,2 por ciento", r.replace("1,3 por", "1,2 por"))
 
     def test_noticias(self):
         import tiempo_real as t

@@ -20,6 +20,11 @@ _CRIPTO = {"bitcoin": "bitcoin", "btc": "bitcoin", "ethereum": "ethereum", "eth"
            "dogecoin": "dogecoin", "doge": "dogecoin", "xrp": "ripple", "ripple": "ripple", "bnb": "binancecoin", "usdt": "tether"}
 
 
+def _n(x: float, dec: int = 2) -> str:
+    """Número a la española para leerlo en voz alta: 4.123,45"""
+    return f"{x:,.{dec}f}".replace(",", "§").replace(".", ",").replace("§", ".")
+
+
 def _get(url, **params):
     r = requests.get(url, params=params, headers=_UA, timeout=_TIMEOUT)
     r.raise_for_status()
@@ -48,10 +53,10 @@ def clima(lugar: str = "Bogotá") -> str:
                  daily="temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code").json()
         a, dia = d["current"], d["daily"]
         cod = lambda x: _CODIGOS_CLIMA.get(x, "variable")
-        return (f"Clima en {c['name']}, {c.get('country', '')} (ahora): {a['temperature_2m']}°C (sensación {a['apparent_temperature']}°C), "
+        return (f"Clima en {c['name']}, {c.get('country', '')} (ahora): {_n(a['temperature_2m'], 1)}°C (sensación {_n(a['apparent_temperature'], 1)}°C), "
                 f"{cod(a['weather_code'])}, humedad {a['relative_humidity_2m']}%, viento {a['wind_speed_10m']} km/h. "
-                f"Hoy: {dia['temperature_2m_min'][0]}–{dia['temperature_2m_max'][0]}°C, lluvia {dia['precipitation_probability_max'][0]}%, {cod(dia['weather_code'][0])}. "
-                f"Mañana: {dia['temperature_2m_min'][1]}–{dia['temperature_2m_max'][1]}°C, lluvia {dia['precipitation_probability_max'][1]}%, {cod(dia['weather_code'][1])}.")
+                f"Hoy: entre {_n(dia['temperature_2m_min'][0], 0)} y {_n(dia['temperature_2m_max'][0], 0)}°C, lluvia {dia['precipitation_probability_max'][0]}%, {cod(dia['weather_code'][0])}. "
+                f"Mañana: entre {_n(dia['temperature_2m_min'][1], 0)} y {_n(dia['temperature_2m_max'][1], 0)}°C, lluvia {dia['precipitation_probability_max'][1]}%, {cod(dia['weather_code'][1])}.")
     except Exception as e:
         return f"No pude consultar el clima ahora ({type(e).__name__})."
 
@@ -93,7 +98,7 @@ def cambio_moneda(monto: float = 1, de: str = "dólar", a: str = "COP") -> str:
         tasa = r["rates"][d]
     except Exception as e:
         return f"No pude consultar la tasa ahora ({type(e).__name__})."
-    return f"{monto:,.2f} {o} = {monto * tasa:,.2f} {d} (tasa de hoy: 1 {o} = {tasa:,.4f} {d})."
+    return f"{_n(monto)} {o} son {_n(monto * tasa)} {d}. Tasa de hoy: 1 {o} = {_n(tasa, 2 if tasa >= 10 else 4)} {d}."
 
 
 def cripto(moneda: str = "bitcoin") -> str:
@@ -106,7 +111,9 @@ def cripto(moneda: str = "bitcoin") -> str:
         d = _get("https://api.coingecko.com/api/v3/simple/price", ids=id_, vs_currencies="usd,cop", include_24hr_change="true").json()[id_]
     except Exception as e:
         return f"No encontré ese precio ahora ({type(e).__name__}). Prueba con el nombre completo (bitcoin, ethereum)."
-    return f"{id_}: US$ {d['usd']:,.2f} y COP {d['cop']:,.0f}; en 24 h {d.get('usd_24h_change', 0):+.1f}%."
+    cambio = d.get("usd_24h_change", 0)
+    return (f"{id_}: {_n(d['usd'])} dólares, {_n(d['cop'], 0)} pesos colombianos. En 24 horas "
+            f"{'subió' if cambio >= 0 else 'bajó'} {_n(abs(cambio), 1)} por ciento.")
 
 
 def _t(name, desc, props, req):
