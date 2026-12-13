@@ -151,7 +151,7 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 # Palabra clave SOLO del celular (jarvis_movil.py); el PC sigue con WAKE_REGEX. Whisper entiende bien «Martín».
 WAKE_REGEX_MOVIL = r"^\W*(?:(?:hola|oye|ey|hey|ok|okay)\W+)?(?:mar\s?t[ií]n|mart[ií]m|marting)\b\W*"
 NOMBRE_MOVIL = "Martín"
-VOZ_TONO = 1.3                # celular: tono de la voz (1.0 = normal; más bajo = más grave/masculina; 0.6 es muy grave)
+VOZ_TONO = 1.0                # celular: tono de la voz (1.0 = normal; más bajo = más grave/masculina; 0.6 es muy grave)
 VOZ_VELOCIDAD = 1.05           # celular: velocidad al hablar (1.0 = normal)
 VOZ_REGION = ""                # celular: región de la voz, p. ej. "MX", "US", "ES" (cambia de voz si el celular tiene varias)
 VOZ_VARIANTE = ""              # celular: variante/voz concreta (ver `termux-tts-engines` y los ajustes de voz de Android)
