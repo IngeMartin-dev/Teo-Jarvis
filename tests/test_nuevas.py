@@ -1723,7 +1723,7 @@ class TestJarvisMovil(unittest.TestCase):
         dicho = []
         escucha_movil.hablar("Hola", run=lambda cmd, **k: dicho.append(cmd))
         self.assertIn("-p", dicho[0])
-        self.assertEqual(dicho[0][dicho[0].index("-p") + 1], "1.0")               # tono normal por defecto
+        self.assertEqual(dicho[0][dicho[0].index("-p") + 1], str(config.VOZ_TONO))   # usa el tono de config
         with mock.patch.object(config, "VOZ_REGION", "MX", create=True), mock.patch.object(config, "VOZ_TONO", 0.6, create=True):
             dicho.clear()
             escucha_movil.hablar("Hola", run=lambda cmd, **k: dicho.append(cmd))
