@@ -1417,9 +1417,12 @@ class TestEscuchaMovil(unittest.TestCase):
         self.assertEqual(oidas, ["abre youtube"])
         self.assertEqual(dichas, ["Dime.", "hecho"])
 
-    def test_pregunta_de_jarvis_acepta_una_respuesta(self):
-        oidas, dichas, _ = self.correr(["martín llama a mamá", "mamá la de casa", "y esto no"],
-                                       respuesta=lambda t: "¿A cuál mamá?" if "llama" in t else "ok")
+    def test_pregunta_de_jarvis_acepta_una_respuesta_solo_si_lo_activas(self):
+        resp = lambda t: "¿A cuál mamá?" if "llama" in t else "ok"
+        oidas, _d, _ = self.correr(["martín llama a mamá", "mamá la de casa"], respuesta=resp)
+        self.assertEqual(oidas, ["llama a mamá"])                      # por defecto siempre exige «Martín»
+        with mock.patch.object(config, "MOVIL_SEGUIMIENTO_PREGUNTAS", True, create=True):
+            oidas, _d, _ = self.correr(["martín llama a mamá", "mamá la de casa", "y esto no"], respuesta=resp)
         self.assertEqual(oidas, ["llama a mamá", "mamá la de casa"])
 
     def test_sin_termux_api_avisa_y_termina(self):
@@ -1720,12 +1723,34 @@ class TestJarvisMovil(unittest.TestCase):
         dicho = []
         escucha_movil.hablar("Hola", run=lambda cmd, **k: dicho.append(cmd))
         self.assertIn("-p", dicho[0])
-        self.assertLess(float(dicho[0][dicho[0].index("-p") + 1]), 1.0)          # más grave que la voz normal
+        self.assertEqual(dicho[0][dicho[0].index("-p") + 1], "1.0")               # tono normal por defecto
         with mock.patch.object(config, "VOZ_REGION", "MX", create=True), mock.patch.object(config, "VOZ_TONO", 0.6, create=True):
             dicho.clear()
             escucha_movil.hablar("Hola", run=lambda cmd, **k: dicho.append(cmd))
         self.assertEqual(dicho[0][dicho[0].index("-p") + 1], "0.6")
         self.assertEqual(dicho[0][dicho[0].index("-n") + 1], "MX")
+
+    def test_sin_martin_no_responde_ni_tras_una_pregunta(self):
+        voice.desarmar()
+        oidas, dichas = [], []
+        def atender(t):
+            escucha_movil._atender(t, lambda c: oidas.append(c) or "¿Quieres que lo abra?", dichas.append, lambda *_: None)
+        atender("Martín, abre youtube")
+        self.assertEqual(oidas, ["abre youtube"])
+        self.assertFalse(voice.armado())                         # una pregunta suya ya no abre una ventana sin «Martín»
+        atender("sí, ábrelo")
+        atender("estoy hablando con alguien, nada que ver")
+        self.assertEqual(oidas, ["abre youtube"])
+
+    def test_martin_suelto_abre_una_ventana_corta(self):
+        voice.desarmar()
+        oidas = []
+        escucha_movil._atender("Martín", lambda c: oidas.append(c) or "ok", lambda t: None, lambda *_: None)
+        self.assertTrue(voice.armado())
+        escucha_movil._atender("abre la cámara", lambda c: oidas.append(c) or "ok", lambda t: None, lambda *_: None)
+        self.assertEqual(oidas, ["abre la cámara"])
+        self.assertFalse(voice.armado())                         # se usa una sola vez
+        voice.desarmar()
 
     def test_error_del_modelo_dice_el_motivo(self):
         jarvis_movil._agotado.clear()
