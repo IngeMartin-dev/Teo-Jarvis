@@ -1716,6 +1716,17 @@ class TestJarvisMovil(unittest.TestCase):
         escucha_movil.hablar("**Hola** (amigo)", run=lambda cmd, **k: dicho.append(cmd))
         self.assertEqual(dicho[0][-1], "Hola amigo")
 
+    def test_voz_mas_grave_y_ajustable(self):
+        dicho = []
+        escucha_movil.hablar("Hola", run=lambda cmd, **k: dicho.append(cmd))
+        self.assertIn("-p", dicho[0])
+        self.assertLess(float(dicho[0][dicho[0].index("-p") + 1]), 1.0)          # más grave que la voz normal
+        with mock.patch.object(config, "VOZ_REGION", "MX", create=True), mock.patch.object(config, "VOZ_TONO", 0.6, create=True):
+            dicho.clear()
+            escucha_movil.hablar("Hola", run=lambda cmd, **k: dicho.append(cmd))
+        self.assertEqual(dicho[0][dicho[0].index("-p") + 1], "0.6")
+        self.assertEqual(dicho[0][dicho[0].index("-n") + 1], "MX")
+
     def test_error_del_modelo_dice_el_motivo(self):
         jarvis_movil._agotado.clear()
         r429 = mock.Mock(status_code=429); r429.json.return_value = {"error": {"message": "Rate limit reached"}}

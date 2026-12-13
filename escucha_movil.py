@@ -62,7 +62,11 @@ def hablar(texto: str, run=subprocess.run):
     if not texto:
         return
     try:
-        run(["termux-tts-speak", "-l", "es", texto], timeout=90)
+        cmd = ["termux-tts-speak", "-l", "es", "-p", str(getattr(config, "VOZ_TONO", 0.75)), "-r", str(getattr(config, "VOZ_VELOCIDAD", 1.05))]
+        for opcion, ajuste in (("-n", "VOZ_REGION"), ("-v", "VOZ_VARIANTE"), ("-e", "VOZ_MOTOR_TTS")):
+            if (valor := str(getattr(config, ajuste, "") or "").strip()):
+                cmd += [opcion, valor]
+        run(cmd + [texto], timeout=90)
     except Exception:
         pass
 

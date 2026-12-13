@@ -87,3 +87,6 @@ Usa Open-Meteo, Google Noticias, open.er-api.com, CoinGecko y DuckDuckGo; lo que
 - **Una sola vuelta al modelo** cuando la acción es simple (abrir, llamar, enviar…): responde con el resultado de la herramienta.
 - **Modelos pequeños primero** (gpt-oss-20b, 8b…) y conexión reutilizada con Groq.
 - **La frase se cierra a los 0,55 s de silencio** (`VOZ_SILENCIO_MS` en `config_local.py`: bájalo a 450 si quieres más rapidez; súbelo a 800 si te corta al respirar). `MOVIL_MODELOS_RAPIDOS = False` vuelve al orden de `GROQ_MODELS`.
+
+## Cambiar la voz del celular
+Por defecto la voz es más grave (`VOZ_TONO = 0.75`) y un poco más rápida. En `config_local.py` puedes ajustar: `VOZ_TONO` (0.6 muy grave, 1.0 normal), `VOZ_VELOCIDAD`, `VOZ_REGION` (por ejemplo `"MX"`, `"US"` o `"ES"`: cambia a otra voz si tu celular la tiene) y `VOZ_VARIANTE`. Para una voz masculina de verdad: Ajustes de Android → Salida de texto a voz → Google → Voz (español) y elige una voz masculina; Jarvis usa esa.
