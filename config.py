@@ -151,6 +151,8 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 # Palabra clave SOLO del celular (jarvis_movil.py); el PC sigue con WAKE_REGEX. Whisper entiende bien «Martín».
 WAKE_REGEX_MOVIL = r"^\W*(?:(?:hola|oye|ey|hey|ok|okay)\W+)?(?:mar\s?t[ií]n|mart[ií]m|marting)\b\W*"
 NOMBRE_MOVIL = "Martín"
+VOZ_SILENCIO_MS = 550          # celular: silencio que cierra una frase (menos = responde antes; más = no te corta al respirar)
+MOVIL_MODELOS_RAPIDOS = True   # celular: prueba primero los modelos pequeños de Groq (20b, 8b…), que responden en menos de 1 s
 VOZ_MOTOR = "auto"         # celular: "auto" (micrófono continuo sin pitidos si se puede), "continuo" o "android" (reconocedor de Android, con pitido)
 VOZ_UMBRAL = 350           # celular: volumen mínimo para considerar que hablas (sube si lo activa el ruido, baja si no te oye)
 VOZ_MAX_SEG = 8            # celular: frases de más de estos segundos se descartan sin enviarlas (no son órdenes)

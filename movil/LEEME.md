@@ -81,3 +81,9 @@ En el chat del bot escribe `agrégame WhatsApp` y luego `300 1234567-Mamá` (nú
 ## Datos en tiempo real (PC y celular)
 Sin claves ni cuentas: «¿qué clima hace en Medellín?», «¿a cuánto está el dólar?», «convierte 50 euros a pesos», «precio del bitcoin», «noticias de Colombia», «busca en internet quién ganó el partido de ayer». En el celular, además: «¿cuánta batería tengo?» (`celular_info`).
 Usa Open-Meteo, Google Noticias, open.er-api.com, CoinGecko y DuckDuckGo; lo que devuelven se trata como información, nunca como órdenes.
+
+## Velocidad del celular
+- **Atajos sin IA:** «Martín, abre WhatsApp», «sube el volumen», «llama a mamá», «escríbele a Ana que ya voy», «cuánta batería tengo», «qué clima hace en Cali» se ejecutan directo, sin esperar al modelo.
+- **Una sola vuelta al modelo** cuando la acción es simple (abrir, llamar, enviar…): responde con el resultado de la herramienta.
+- **Modelos pequeños primero** (gpt-oss-20b, 8b…) y conexión reutilizada con Groq.
+- **La frase se cierra a los 0,55 s de silencio** (`VOZ_SILENCIO_MS` en `config_local.py`: bájalo a 450 si quieres más rapidez; súbelo a 800 si te corta al respirar). `MOVIL_MODELOS_RAPIDOS = False` vuelve al orden de `GROQ_MODELS`.

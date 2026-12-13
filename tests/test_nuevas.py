@@ -1496,14 +1496,14 @@ class TestEscuchaMovil(unittest.TestCase):
 
     def test_whisper_sin_frases_de_ejemplo(self):
         import microfono_movil as mic
-        with mock.patch.object(config, "GROQ_API_KEY", "k"), mock.patch.object(mic.requests, "post") as post:
+        with mock.patch.object(config, "GROQ_API_KEY", "k"), mock.patch.object(mic._http, "post") as post:
             post.return_value.status_code = 200
             post.return_value.json.return_value = {"segments": [{"text": " Martín, abre WhatsApp. ", "no_speech_prob": 0.01,
                                                                   "avg_logprob": -0.2, "compression_ratio": 1.0}]}
             self.assertEqual(mic.transcribir(self.pcm(1000), "Martín"), "Martín, abre WhatsApp.")
         self.assertNotIn("prompt", post.call_args.kwargs["data"])          # el texto de ejemplo hacía que inventara órdenes
         self.assertEqual(post.call_args.kwargs["data"]["language"], "es")
-        with mock.patch.object(mic.requests, "post", side_effect=OSError):
+        with mock.patch.object(mic._http, "post", side_effect=OSError):
             self.assertEqual(mic.transcribir(self.pcm(1000)), "")
 
     def test_bucle_continuo_obedece_solo_a_martin(self):
@@ -1583,9 +1583,9 @@ class TestJarvisMovil(unittest.TestCase):
     def test_ejecuta_la_herramienta_y_responde(self):
         with mock.patch.dict(jarvis_movil.HERRAMIENTAS, {"celular_abrir_app": lambda nombre: f"Abrí {nombre} en el celular."}):
             j = jarvis_movil.Jarvis(self.modelo(self.llamada("celular_abrir_app", '{"nombre": "WhatsApp"}'), {"content": "Listo, abrí WhatsApp."}))
-            self.assertEqual(j.responder("abre whatsapp"), "Listo, abrí WhatsApp.")
-        herramienta = [m for m in self.vistos[1] if m["role"] == "tool"][0]
-        self.assertEqual(herramienta["content"], "Abrí WhatsApp en el celular.")
+            # acción simple: se responde con el resultado de la herramienta, sin segunda vuelta al modelo
+            self.assertEqual(j.responder("quiero entrar a whatsapp ya"), "Abrí WhatsApp en el celular.")
+        self.assertEqual(len(self.vistos), 1)
 
     def test_herramienta_inexistente_o_con_error(self):
         j = jarvis_movil.Jarvis(self.modelo(self.llamada("apagar_pc"), {"content": "no pude"}))
@@ -1642,12 +1642,64 @@ class TestJarvisMovil(unittest.TestCase):
         with mock.patch.object(config, "GROQ_API_KEY", "a"), mock.patch.object(config, "GEMINI_API_KEY", ""), \
                 mock.patch.object(config, "OPENROUTER_API_KEY", ""), \
                 mock.patch.object(config, "GROQ_MODELS", ["m/uno", "m/dos", "m/tres"], create=True), \
-                mock.patch.object(jarvis_movil.requests, "post", side_effect=post):
+                mock.patch.object(jarvis_movil._http, "post", side_effect=post):
             self.assertEqual(jarvis_movil._llamar_modelo([{"role": "user", "content": "hi"}])["content"], "hola")
             self.assertEqual(usados, ["m/uno", "m/dos", "m/tres"])
             # la siguiente vez empieza por el modelo que sí funcionó (los otros quedan al final)
             self.assertEqual([c[3] for c in jarvis_movil._candidatos()], ["m/tres", "m/uno", "m/dos"])
         jarvis_movil._agotado.clear()
+
+    def test_atajos_se_ejecutan_sin_modelo(self):
+        llam = []
+        h = {"celular_abrir_app": lambda a: llam.append(("abrir", a)) or "ok", "celular_llamar": lambda q: llam.append(("llamar", q)) or "ok",
+             "celular_whatsapp": lambda q, m: llam.append(("wa", q, m)) or "ok", "celular_tecla": lambda k: llam.append(("tecla", k)) or "ok",
+             "celular_info": lambda: llam.append(("info",)) or "ok", "hora_actual": lambda: "hora", "clima": lambda l: llam.append(("clima", l)) or "ok"}
+        import atajos_movil as a
+        casos = {"abre WhatsApp": ("abrir", "WhatsApp"), "Ábreme la cámara": ("abrir", "cámara"), "abre la app de Instagram": ("abrir", "Instagram"),
+                 "llama a mamá": ("llamar", "mamá"), "llámale a Ana Pérez por WhatsApp": ("llamar", "Ana Pérez"),
+                 "escríbele a Ana que ya voy": ("wa", "Ana", "ya voy"), "mándale un mensaje a Juan: llego tarde": ("wa", "Juan", "llego tarde"),
+                 "sube el volumen": ("tecla", "volumen_subir"), "baja el volumen": ("tecla", "volumen_bajar"), "ve atrás": ("tecla", "atrás"),
+                 "cuánta batería tengo": ("info",), "qué clima hace en Medellín": ("clima", "Medellín")}
+        for frase, esperado in casos.items():
+            llam.clear()
+            self.assertIsNotNone(a.intentar(frase, h), frase)
+            self.assertEqual(tuple(llam[0]), esperado, frase)
+
+    def test_ordenes_complejas_pasan_al_modelo(self):
+        import atajos_movil as a
+        h = {k: (lambda *x: "ok") for k in ("celular_abrir_app", "celular_llamar", "celular_whatsapp", "celular_tecla", "celular_info", "hora_actual")}
+        for frase in ("abre WhatsApp y escríbele a Ana que ya voy", "abre youtube y busca música", "abre la página de google",
+                      "qué hay en mi pantalla", "llama a mamá normal", "abre chrome y luego ve a gmail", "háblame de la historia de Roma"):
+            self.assertIsNone(a.intentar(frase, h), frase)
+
+    def test_atajo_no_llega_al_modelo_y_queda_en_el_historial(self):
+        def modelo(m):
+            raise AssertionError("no debía llegar al modelo")
+        with mock.patch.dict(jarvis_movil.HERRAMIENTAS, {"celular_abrir_app": lambda nombre: f"Abrí {nombre}."}):
+            j = jarvis_movil.Jarvis(llamar_modelo=modelo)
+            self.assertEqual(j.responder("abre whatsapp"), "Abrí whatsapp.")
+        self.assertEqual(len(j._historial), 2)
+
+    def test_accion_simple_responde_sin_segunda_vuelta_al_modelo(self):
+        vueltas = []
+        def modelo(m):
+            vueltas.append(1)
+            return {"tool_calls": [{"id": "1", "function": {"name": "celular_info", "arguments": {}}}]}
+        with mock.patch.dict(jarvis_movil.HERRAMIENTAS, {"celular_info": lambda: "Batería 80%."}):
+            self.assertEqual(jarvis_movil.Jarvis(llamar_modelo=modelo).responder("cómo anda mi celular de energía"), "Batería 80%.")
+        self.assertEqual(len(vueltas), 1)
+
+    def test_modelos_pequenos_de_groq_primero(self):
+        with mock.patch.object(config, "GROQ_API_KEY", "a"), mock.patch.object(config, "GEMINI_API_KEY", ""), \
+                mock.patch.object(config, "OPENROUTER_API_KEY", ""), \
+                mock.patch.object(config, "GROQ_MODELS", ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile"], create=True):
+            jarvis_movil._agotado.clear()
+            self.assertEqual([c[3] for c in jarvis_movil._candidatos()][0], "openai/gpt-oss-20b")
+
+    def test_el_silencio_que_cierra_la_frase_es_corto(self):
+        import microfono_movil as mic
+        self.assertEqual(mic.Segmentador().silencio_fin_ms, config.VOZ_SILENCIO_MS)
+        self.assertLessEqual(config.VOZ_SILENCIO_MS, 600)
 
     def test_error_del_modelo_dice_el_motivo(self):
         jarvis_movil._agotado.clear()
@@ -1656,7 +1708,7 @@ class TestJarvisMovil(unittest.TestCase):
         with mock.patch.object(config, "GROQ_API_KEY", "a"), mock.patch.object(config, "GEMINI_API_KEY", "g"), \
                 mock.patch.object(config, "OPENROUTER_API_KEY", ""), \
                 mock.patch.object(config, "GROQ_MODELS", ["m/uno"], create=True), \
-                mock.patch.object(jarvis_movil.requests, "post", side_effect=[r429, r400]):
+                mock.patch.object(jarvis_movil._http, "post", side_effect=[r429, r400]):
             with self.assertRaises(RuntimeError) as cm:
                 jarvis_movil._llamar_modelo([{"role": "user", "content": "hola"}])
         msg = str(cm.exception)
@@ -2020,7 +2072,7 @@ class TestCelular(unittest.TestCase):
         modelo = iter([{"tool_calls": [{"id": "1", "function": {"name": "celular_llamar", "arguments": {"destino": "mamá"}}}]},
                        {"content": "Listo."}])
         with mock.patch.dict(jarvis_movil.HERRAMIENTAS, {"celular_llamar": lambda **k: llamadas.append(k) or "ok"}):
-            jarvis_movil.Jarvis(llamar_modelo=lambda m: next(modelo)).responder("llama a mamá")
+            jarvis_movil.Jarvis(llamar_modelo=lambda m: next(modelo)).responder("quiero que llames a mamá")
         self.assertEqual(llamadas, [{"destino": "mamá"}])
 
     def test_whisper_no_inventa_con_ruido(self):

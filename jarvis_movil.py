@@ -62,6 +62,9 @@ SPEC = tools_celular.SPEC + [{"type": "function", "function": {
     "name": "hora_actual", "description": "Devuelve fecha y hora actuales",
     "parameters": {"type": "object", "properties": {}, "required": []}}}]
 _ultimo_texto = {"t": ""}
+# Herramientas cuyo resultado ya es la respuesta: tras ejecutarlas no hace falta otra consulta al modelo (ahorra 1-2 s)
+_DIRECTAS = {"celular_abrir_app", "celular_abrir_url", "celular_whatsapp", "celular_sms", "celular_llamar", "celular_tecla", "celular_info",
+             "celular_contactos", "buscar_contacto", "guardar_contacto", "clima", "cambio_moneda", "cripto"}
 # «lista de contactos» = los de Jarvis (WhatsApp); responde directo, sin dejar que el modelo elija la agenda del teléfono
 _LISTA_CONTACTOS = re.compile(r"(lista|listado|mu[eé]str\w*|dime|cu[aá]les|qu[eé]|ver)\W+(?:\w+\W+){0,4}contactos|mis contactos|contactos (?:que )?(?:agreg|guard|tengo)", re.I)
 _AGENDA_TELEFONO = re.compile(r"tel[eé]fono|agenda|del cel", re.I)
@@ -119,6 +122,7 @@ def _motivo(nombre: str, r) -> str:
     return f"{nombre}: {r.status_code} ({explic}){' - ' + detalle if detalle else ''}"
 
 
+_http = requests.Session()   # conexión reutilizada: ahorra el saludo TLS (~0,3 s) en cada llamada al modelo
 _agotado: dict = {}      # (proveedor, modelo) -> hora hasta la que no se vuelve a probar primero (429 o modelo inexistente)
 
 
@@ -129,6 +133,8 @@ def _candidatos() -> list:
     for n, url, clave, modelo, cab in proveedores():
         modelos = list(getattr(config, "GROQ_MODELS", None) or [modelo]) if n == "groq" else [modelo]
         res += [(n, url, clave, m, cab) for m in modelos]
+    if getattr(config, "MOVIL_MODELOS_RAPIDOS", True):      # los «20b/8b/instant» responden en menos de 1 s: van primero
+        res.sort(key=lambda c: 0 if c[0] == "groq" and re.search(r"((?<!\d)20b|(?<!\d)8b|instant|flash|mini)", c[3]) else 1)
     ahora = time.time()
     libres = [c for c in res if _agotado.get((c[0], c[3]), 0) <= ahora]
     return libres + [c for c in res if c not in libres]
@@ -153,10 +159,10 @@ def _llamar_modelo(mensajes: list) -> dict:
             cuerpo = {"model": modelo, "temperature": 0, "tools": SPEC, "messages": mensajes}
             if n == "groq" and ("gpt-oss" in modelo or "qwen" in modelo):
                 cuerpo["reasoning_effort"] = "low"
-            r = requests.post(url, timeout=90, headers={"Authorization": f"Bearer {clave}", **cab}, json=cuerpo)
+            r = _http.post(url, timeout=90, headers={"Authorization": f"Bearer {clave}", **cab}, json=cuerpo)
             if r.status_code == 400 and "reasoning_effort" in cuerpo and "reasoning_effort" in str(r.text):
                 cuerpo.pop("reasoning_effort")
-                r = requests.post(url, timeout=90, headers={"Authorization": f"Bearer {clave}", **cab}, json=cuerpo)
+                r = _http.post(url, timeout=90, headers={"Authorization": f"Bearer {clave}", **cab}, json=cuerpo)
             if r.status_code == 200:
                 return r.json()["choices"][0]["message"]
             if r.status_code in (429, 404):
@@ -174,11 +180,25 @@ class Jarvis:
         self._historial = deque(maxlen=12)
         self._lock = threading.Lock()
 
+    def _atajo(self, texto: str):
+        """Órdenes claras («abre WhatsApp», «sube el volumen») se ejecutan al instante, sin pasar por el modelo."""
+        try:
+            import atajos_movil
+            r = atajos_movil.intentar(texto, HERRAMIENTAS)
+        except Exception as e:
+            r = f"No pude hacerlo ({type(e).__name__})."
+        if r is not None:
+            self._historial.append({"role": "user", "content": texto})
+            self._historial.append({"role": "assistant", "content": str(r)})
+        return r
+
     def responder(self, texto: str) -> str:
         _ultimo_texto["t"] = texto
         if _LISTA_CONTACTOS.search(texto) and not _AGENDA_TELEFONO.search(texto):
             return HERRAMIENTAS["buscar_contacto"]() if "buscar_contacto" in HERRAMIENTAS else "No tengo contactos guardados."
         with self._lock:
+            if (directo := self._atajo(texto)) is not None:
+                return directo
             mensajes = [{"role": "system", "content": PROMPT + " Fecha y hora: " + _hora_actual()}] + list(self._historial)
             mensajes.append({"role": "user", "content": texto})
             salida = "Listo."
@@ -190,6 +210,7 @@ class Jarvis:
                         salida = re.sub(r"<think>.*?</think>", "", m.get("content") or "", flags=re.S).strip() or "Listo."
                         break
                     mensajes.append({"role": "assistant", "content": m.get("content") or "", "tool_calls": llamadas})
+                    resultados = []
                     for c in llamadas:
                         nombre = c["function"]["name"]
                         try:
@@ -206,6 +227,10 @@ class Jarvis:
                         except Exception as e:
                             res = f"Error en {nombre}: {type(e).__name__}"
                         mensajes.append({"role": "tool", "tool_call_id": c.get("id", ""), "name": nombre, "content": str(res)[:3000]})
+                        resultados.append((nombre, str(res)))
+                    if len(resultados) == 1 and resultados[0][0] in _DIRECTAS and not resultados[0][1].startswith(("Error en", "No existe", "El usuario")):
+                        salida = resultados[0][1][:600]          # acción simple: se responde con su resultado, sin otra vuelta al modelo
+                        break
                 else:
                     salida = "Me quedé dando vueltas con esa tarea; dime cómo seguimos o pídemela por partes."
             except RuntimeError as e:

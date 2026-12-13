@@ -32,9 +32,10 @@ def rms(frame: bytes) -> float:
 class Segmentador:
     """Corta el audio continuo en frases: empieza cuando sube el volumen sobre el ruido de fondo y termina tras un silencio."""
 
-    def __init__(self, umbral_min=None, silencio_fin_ms=800, max_ms=None, min_ms=400, preroll_ms=500, factor=2.5):
+    def __init__(self, umbral_min=None, silencio_fin_ms=None, max_ms=None, min_ms=400, preroll_ms=500, factor=2.5):
         self.umbral_min = umbral_min if umbral_min is not None else getattr(config, "VOZ_UMBRAL", 350)
         self.max_ms = max_ms if max_ms is not None else int(getattr(config, "VOZ_MAX_SEG", 8) * 1000)
+        silencio_fin_ms = silencio_fin_ms or int(getattr(config, "VOZ_SILENCIO_MS", 550))   # tras ese silencio, la frase se da por terminada
         self.silencio_fin_ms, self.min_ms, self.factor = silencio_fin_ms, min_ms, factor
         self.preroll = deque(maxlen=max(1, preroll_ms // FRAME_MS))
         self.floor = 150.0                      # ruido de fondo estimado; se ajusta solo
@@ -105,6 +106,9 @@ def a_wav(pcm: bytes) -> bytes:
     return b.getvalue()
 
 
+_http = requests.Session()      # conexión reutilizada con Groq: la segunda frase ya no paga el saludo TLS
+
+
 def _habla_real(r: dict) -> str:
     """Texto de la respuesta verbose_json de Whisper sin los trozos que parecen ruido (Whisper inventa frases con ruido o silencio)."""
     partes = []
@@ -118,7 +122,7 @@ def _habla_real(r: dict) -> str:
 def transcribir(pcm: bytes, nombre: str = "Martín") -> str:
     """Whisper de Groq, sin texto de ejemplo (con él inventaba «Martín, llama a mamá» al oír ruido). '' si falla o no era voz."""
     try:
-        r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions", timeout=30,
+        r = _http.post("https://api.groq.com/openai/v1/audio/transcriptions", timeout=30,
                           headers={"Authorization": f"Bearer {config.GROQ_API_KEY}"},
                           data={"model": "whisper-large-v3-turbo", "language": "es", "response_format": "verbose_json",
                                 "temperature": "0"},
