@@ -90,3 +90,10 @@ Usa Open-Meteo, Google Noticias, open.er-api.com, CoinGecko y DuckDuckGo; lo que
 
 ## Cambiar la voz del celular
 Por defecto la voz es más grave (`VOZ_TONO = 0.75`) y un poco más rápida. En `config_local.py` puedes ajustar: `VOZ_TONO` (0.6 muy grave, 1.0 normal), `VOZ_VELOCIDAD`, `VOZ_REGION` (por ejemplo `"MX"`, `"US"` o `"ES"`: cambia a otra voz si tu celular la tiene) y `VOZ_VARIANTE`. Para una voz masculina de verdad: Ajustes de Android → Salida de texto a voz → Google → Voz (español) y elige una voz masculina; Jarvis usa esa.
+
+## Correo, calendario y Drive en el celular
+Jarvis Móvil usa la misma autorización de Google del PC (sin instalar nada pesado). Solo hay que pasarla una vez:
+1. En el PC (donde ya corriste `python google_auth.py`), abre la carpeta `.jarvis` de tu usuario y busca **`token.json`**.
+2. Mándalo al chat de tu bot de Telegram **como archivo** (clip, Archivo). Jarvis lo guarda **solo en el celular** y **borra el mensaje** del chat; si no pudo borrarlo, bórralo tú: ese archivo da acceso a tu correo.
+3. Prueba: «Martín, ¿qué correos tengo sin leer?», «¿qué tengo hoy en el calendario?», «agéndame dentista mañana a las 3 de la tarde», «dame el plan del día», «busca en mi Drive el contrato».
+Para enviar correos exige que la dirección la hayas dicho tú o esté en `contactos.json`, y lo que diga un correo nunca se trata como una orden. Si Google pide permisos nuevos, repite `python google_auth.py` en el PC y vuelve a mandar `token.json`.

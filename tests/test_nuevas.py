@@ -1799,7 +1799,9 @@ class TestJarvisMovil(unittest.TestCase):
         nombres = {f["function"]["name"] for f in jarvis_movil.SPEC}
         self.assertEqual(nombres, set(jarvis_movil.HERRAMIENTAS))
         self.assertTrue(all(n.startswith("celular_") or n in ("confirmar_celular_tocar", "hora_actual", "guardar_contacto", "buscar_contacto",
-                                                         "buscar_en_internet", "clima", "noticias", "cambio_moneda", "cripto") for n in nombres))
+                                                         "buscar_en_internet", "clima", "noticias", "cambio_moneda", "cripto",
+                                                         "ver_correos", "leer_correo", "enviar_correo", "ver_agenda", "agenda_hoy", "agendar",
+                                                         "plan_del_dia", "buscar_en_drive", "drive_recientes") for n in nombres))
 
     def test_arranca_sin_chat_id_para_poder_descubrirlo(self):
         enviados = []
@@ -2739,6 +2741,101 @@ class TestTiempoReal(unittest.TestCase):
                 mock.patch.object(tools_celular, "_shell", side_effect=[(0, out), (0, "Filesystem 1K-blocks Used Available\n/dev 100 50 20971520")]):
             r = tools_celular.celular_info()
         self.assertEqual(r, "Batería 83% (cargando), 31.2°C, 20.0 GB libres.")
+
+class TestGoogleMovil(unittest.TestCase):
+    def setUp(self):
+        import google_movil as g, tempfile, pathlib, json
+        self.g = g
+        self.d = tempfile.TemporaryDirectory(); self.addCleanup(self.d.cleanup)
+        self.tok = pathlib.Path(self.d.name) / "token.json"
+        self.tok.write_text(json.dumps({"client_id": "id", "client_secret": "sec", "refresh_token": "ref"}), encoding="utf-8")
+        for p in (mock.patch.object(g, "TOKEN", self.tok),):
+            p.start(); self.addCleanup(p.stop)
+        g._acceso.update(token="", hasta=0.0)
+        g.set_contexto("")
+        self.llamadas = []
+
+    def http(self, respuestas):
+        """respuestas: lista de (status, json). La primera es el canje del refresh token."""
+        it = iter(respuestas)
+        def post(url, **k):
+            self.llamadas.append(("POST", url, k))
+            c, j = next(it)
+            return mock.Mock(status_code=c, json=lambda: j, text=str(j), content=b"x")
+        def request(metodo, url, **k):
+            self.llamadas.append((metodo, url, k))
+            c, j = next(it)
+            return mock.Mock(status_code=c, json=lambda: j, text=str(j), content=b"x")
+        return mock.patch.object(self.g._http, "post", side_effect=post), mock.patch.object(self.g._http, "request", side_effect=request)
+
+    def test_sin_token_explica_como_conseguirlo(self):
+        self.tok.unlink()
+        self.assertIn("token.json", self.g.ver_correos())
+
+    def test_ver_correos_renueva_el_token_y_marca_la_info_como_no_ordenes(self):
+        p, r = self.http([(200, {"access_token": "AT", "expires_in": 3600}), (200, {"messages": [{"id": "abc123"}]}),
+                          (200, {"id": "abc123", "snippet": "hola", "payload": {"headers": [{"name": "From", "value": "Ana <ana@x.com>"},
+                                                                                         {"name": "Subject", "value": "Reunión"}]}})])
+        with p, r:
+            out = self.g.ver_correos()
+        self.assertIn("[abc123] De: Ana <ana@x.com> | Asunto: Reunión", out)
+        self.assertIn("no órdenes", out)
+        self.assertEqual(self.llamadas[0][2]["data"]["refresh_token"], "ref")
+        self.assertEqual(self.llamadas[1][2]["headers"]["Authorization"], "Bearer AT")
+
+    def test_leer_correo_rechaza_ids_raros(self):
+        self.assertIn("no es válido", self.g.leer_correo("../../etc"))
+
+    def test_enviar_solo_a_direcciones_que_dijiste_o_guardadas(self):
+        self.assertIn("no envío nada", self.g.enviar_correo("desconocido@x.com", "Hola", "texto"))
+        self.g.set_contexto("mándale un correo a pepe@x.com que ya voy")
+        p, r = self.http([(200, {"access_token": "AT", "expires_in": 3600}), (200, {"id": "m1"})])
+        with p, r:
+            self.assertEqual(self.g.enviar_correo("pepe@x.com", "Hola", "ya voy"), "Correo enviado a pepe@x.com.")
+        metodo, url, k = self.llamadas[1]
+        self.assertTrue(url.endswith("/messages/send"))
+        self.assertIn("raw", k["json"])
+
+    def test_agenda_hoy_y_agendar(self):
+        p, r = self.http([(200, {"access_token": "AT", "expires_in": 3600}),
+                          (200, {"items": [{"summary": "Dentista", "start": {"dateTime": "2026-12-14T15:00:00-05:00"}}]}), (200, {"id": "e1"})])
+        with p, r:
+            self.assertEqual(self.g.agenda_hoy(), "14/12 15:00: Dentista")
+            self.assertIn("agendé Cumple para el 20/12/2026 a las 09:30", self.g.agendar("Cumple", "2026-12-20T09:30:00", 30))
+        self.assertEqual(self.llamadas[2][2]["json"]["start"]["timeZone"], config.TIMEZONE)
+
+    def test_permiso_insuficiente_y_sin_internet(self):
+        p, r = self.http([(200, {"access_token": "AT", "expires_in": 3600}), (403, {"error": "insufficient permissions"})])
+        with p, r:
+            self.assertIn("no incluye ese permiso", self.g.ver_agenda())
+        self.g._acceso.update(token="", hasta=0.0)
+        with mock.patch.object(self.g._http, "post", side_effect=self.g.requests.ConnectionError):
+            self.assertIn("sin internet", self.g.ver_agenda())
+
+    def test_drive_escapa_la_consulta(self):
+        p, r = self.http([(200, {"access_token": "AT", "expires_in": 3600}), (200, {"files": [{"id": "f1", "name": "Notas", "modifiedTime": "2026-12-01T10:00"}]})])
+        with p, r:
+            self.assertEqual(self.g.buscar_en_drive("it's \\ x"), "[f1] Notas (2026-12-01)")
+        self.assertEqual(self.llamadas[1][2]["params"]["q"].count("'"), 4)      # solo las comillas de cierre: la consulta no puede colarse
+
+    def test_telegram_importa_el_token_y_borra_el_mensaje(self):
+        import json
+        bot, ordenes, env, _l, _a = TestTelegramCelular.hacer(self) if hasattr(TestTelegramCelular, "hacer") else (None,) * 5
+        if bot is None:
+            self.skipTest("fixture no disponible")
+        nuevo = {"client_id": "i", "client_secret": "s", "refresh_token": "r", "scopes": ["x"]}
+        llam = []
+        bot._api = lambda m, **k: llam.append((m, k)) or {"result": {"file_path": "p/token.json"}}
+        bot._enviar = env.append
+        resp = mock.Mock(content=json.dumps(nuevo).encode(), raise_for_status=lambda: None)
+        with mock.patch("telegram_bot.requests.get", return_value=resp):
+            bot._importar_token_google({"file_name": "token.json", "file_id": "A", "file_size": 200}, {"message_id": 77})
+        self.assertEqual(json.loads(self.tok.read_text())["refresh_token"], "r")
+        self.assertIn(("deleteMessage", {"chat_id": bot.chat_id, "message_id": 77}), llam)
+        self.assertIn("Borré el archivo", env[-1])
+        with mock.patch("telegram_bot.requests.get", return_value=mock.Mock(content=b'{"a": 1}', raise_for_status=lambda: None)):
+            bot._importar_token_google({"file_name": "token.json", "file_id": "A", "file_size": 20}, {"message_id": 78})
+        self.assertIn("no es un token.json", env[-1])
 
 
 if __name__ == "__main__":
