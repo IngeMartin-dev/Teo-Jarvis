@@ -7,7 +7,7 @@ Reutiliza el mismo bot de los avisos (TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID en .
 Notas de voz: necesitan ffmpeg instalado (winget install Gyan.FFmpeg). Sin ffmpeg, Jarvis te lo dice y sigues con texto.
 Comandos: /captura (foto de la pantalla del PC), /celular (foto de la pantalla del celular), /ayuda.
 """
-import io, os, re, subprocess, tempfile, threading, time
+import io, json, os, re, subprocess, tempfile, threading, time
 import requests
 import config
 
@@ -79,7 +79,10 @@ class BotTelegram:
         try:
             doc = msg.get("document")
             if doc:
-                self._importar_contactos(doc)
+                if (doc.get("file_name") or "").lower() == "token.json":
+                    self._importar_token_google(doc, msg)
+                else:
+                    self._importar_contactos(doc)
                 return True
             if msg.get("voice") or msg.get("audio"):
                 self._api("sendChatAction", chat_id=self.chat_id, action="typing")
@@ -172,6 +175,39 @@ class BotTelegram:
             msg += " Ya puedes decirme «escríbele a " + n.group(2).strip() + "»."
         self._enviar(msg)
         return True
+
+    def _importar_token_google(self, doc: dict, msg: dict):
+        """Recibe el token.json de Google del PC (autorización de Gmail/Calendar/Drive), lo guarda solo para este dispositivo
+        y borra el mensaje del chat para que el archivo no se quede en Telegram."""
+        if (doc.get("file_size") or 0) > 20_000:
+            self._enviar("Ese token.json es demasiado grande; no parece el correcto.")
+            return
+        info = self._api("getFile", file_id=doc["file_id"])["result"]
+        r = requests.get(f"https://api.telegram.org/file/bot{self.token}/{info['file_path']}", timeout=30)
+        r.raise_for_status()
+        try:
+            d = json.loads(r.content.decode("utf-8-sig"))
+            if not all(isinstance(d.get(k), str) and d[k] for k in ("refresh_token", "client_id", "client_secret")):
+                raise ValueError
+        except (ValueError, UnicodeDecodeError):
+            self._enviar("Ese archivo no es un token.json de Google válido (le falta refresh_token, client_id o client_secret).")
+            return
+        import google_movil
+        google_movil.TOKEN.write_text(json.dumps(d), encoding="utf-8")
+        try:
+            os.chmod(google_movil.TOKEN, 0o600)
+        except OSError:
+            pass
+        google_movil._acceso.update(token="", hasta=0.0)
+        borrado = False
+        try:
+            self._api("deleteMessage", chat_id=self.chat_id, message_id=msg.get("message_id"))
+            borrado = True
+        except Exception:
+            pass
+        self._enviar("Listo, ya tengo acceso a tu Gmail, Calendario y Drive en este dispositivo. "
+                     + ("Borré el archivo del chat. " if borrado else "Borra tú el archivo token.json de este chat (da acceso a tu correo). ")
+                     + "Prueba: «Martín, ¿qué correos tengo sin leer?»")
 
     def _importar_contactos(self, doc: dict):
         """Si mandas tu contactos.json como archivo, lo mezcla con la libreta de este dispositivo (así el celular conoce tus contactos del PC)."""

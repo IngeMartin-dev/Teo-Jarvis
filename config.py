@@ -151,11 +151,17 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 # Palabra clave SOLO del celular (jarvis_movil.py); el PC sigue con WAKE_REGEX. Whisper entiende bien «Martín».
 WAKE_REGEX_MOVIL = r"^\W*(?:(?:hola|oye|ey|hey|ok|okay)\W+)?(?:mar\s?t[ií]n|mart[ií]m|marting)\b\W*"
 NOMBRE_MOVIL = "Martín"
+<<<<<<< HEAD
 VOZ_TONO = 1.0              # celular: tono de la voz (1.0 = normal; más bajo = más grave/masculina; 0.6 es muy grave)
+=======
+VOZ_TONO = 1.0                # celular: tono de la voz (1.0 = normal; más bajo = más grave/masculina; 0.6 es muy grave)
+>>>>>>> da891f666cd62c9a464efaa1f8b1b3fa900f9ec3
 VOZ_VELOCIDAD = 1.05           # celular: velocidad al hablar (1.0 = normal)
 VOZ_REGION = ""                # celular: región de la voz, p. ej. "MX", "US", "ES" (cambia de voz si el celular tiene varias)
 VOZ_VARIANTE = ""              # celular: variante/voz concreta (ver `termux-tts-engines` y los ajustes de voz de Android)
 VOZ_MOTOR_TTS = ""             # celular: motor de voz, p. ej. com.google.android.tts
+MOVIL_SEGUIMIENTO_SEG = 5       # celular: tras decir solo «Martín», segundos que acepta una frase sin la palabra clave (0 = nunca)
+MOVIL_SEGUIMIENTO_PREGUNTAS = False   # celular: ¿aceptar tu respuesta sin «Martín» cuando Jarvis te hace una pregunta? (False = siempre exige «Martín»)
 VOZ_SILENCIO_MS = 550          # celular: silencio que cierra una frase (menos = responde antes; más = no te corta al respirar)
 MOVIL_MODELOS_RAPIDOS = True   # celular: prueba primero los modelos pequeños de Groq (20b, 8b…), que responden en menos de 1 s
 VOZ_MOTOR = "auto"         # celular: "auto" (micrófono continuo sin pitidos si se puede), "continuo" o "android" (reconocedor de Android, con pitido)

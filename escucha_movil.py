@@ -36,6 +36,11 @@ def escuchar_una_vez(run=subprocess.run, timeout: int = 25) -> str:
     return lineas[-1].lower() if lineas else ""
 
 
+def _seguimiento() -> float:
+    """Segundos que sigue escuchando sin la palabra clave tras un «Martín» suelto (corto, para no atender conversaciones ajenas)."""
+    return float(getattr(config, "MOVIL_SEGUIMIENTO_SEG", 5))
+
+
 def limpiar_para_voz(texto: str) -> str:
     """Quita lo que la voz lee mal: asteriscos, viñetas, paréntesis, enlaces, emojis y símbolos sueltos. Queda texto corrido y natural."""
     t = texto or ""
@@ -96,12 +101,12 @@ def bucle(responder, parar, escuchar=escuchar_una_vez, decir=hablar, avisar=prin
             decir("Aquí estaré cuando me necesites.")
         elif accion == "solo_clave":
             decir("Dime.")
-            voice.armar()                                         # la siguiente frase no necesita la palabra clave
+            voice.armar(_seguimiento())                           # solo tras un «Martín» suelto: la siguiente frase no necesita la palabra
         else:
             salida = responder(comando)
             decir(salida)
-            if salida.rstrip().endswith("?"):
-                voice.armar()                                     # te hizo una pregunta: aceptas una respuesta sin «Jarvis»
+            if salida.rstrip().endswith("?") and getattr(config, "MOVIL_SEGUIMIENTO_PREGUNTAS", False):
+                voice.armar(_seguimiento())                       # (opcional) te hizo una pregunta: aceptas la respuesta sin la palabra
 
 
 def _atender(texto, responder, decir, avisar):
@@ -120,12 +125,12 @@ def _atender(texto, responder, decir, avisar):
         decir("Aquí estaré cuando me necesites.")
     elif accion == "solo_clave":
         decir("Dime.")
-        voice.armar()
+        voice.armar(_seguimiento())
     else:
         salida = responder(comando)
         decir(salida)
-        if salida.rstrip().endswith("?"):
-            voice.armar()
+        if salida.rstrip().endswith("?") and getattr(config, "MOVIL_SEGUIMIENTO_PREGUNTAS", False):
+            voice.armar(_seguimiento())
 
 
 def bucle_continuo(responder, parar, audio, transcribir, decir=hablar, avisar=print, hilos=True):
