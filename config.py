@@ -148,6 +148,9 @@ NTFY_TOPIC = os.getenv("NTFY_TOPIC", "")                    # ntfy.sh: sin cuent
 NTFY_SERVER = os.getenv("NTFY_SERVER", "https://ntfy.sh")
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")    # Telegram: bot de @BotFather
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
+# Control del PC desde el celular («Martín, en el computador…»): misma clave secreta (24+ caracteres) en el .env del PC y del celular
+PC_REMOTO_CLAVE = os.getenv("PC_REMOTO_CLAVE", "")
+PC_REMOTO_SERVIDOR = os.getenv("PC_REMOTO_SERVIDOR", "https://ntfy.sh")
 # Palabra clave SOLO del celular (jarvis_movil.py); el PC sigue con WAKE_REGEX. Whisper entiende bien «Martín».
 WAKE_REGEX_MOVIL = r"^\W*(?:(?:hola|oye|ey|hey|ok|okay)\W+)?(?:mar\s?t[ií]n|mart[ií]m|marting)\b\W*"
 NOMBRE_MOVIL = "Martín"

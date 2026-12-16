@@ -1828,7 +1828,7 @@ class TestJarvisMovil(unittest.TestCase):
         self.assertTrue(all(n.startswith("celular_") or n in ("confirmar_celular_tocar", "hora_actual", "guardar_contacto", "buscar_contacto",
                                                          "buscar_en_internet", "clima", "noticias", "cambio_moneda", "cripto",
                                                          "ver_correos", "leer_correo", "enviar_correo", "ver_agenda", "agenda_hoy", "agendar",
-                                                         "plan_del_dia", "buscar_en_drive", "drive_recientes") for n in nombres))
+                                                         "plan_del_dia", "buscar_en_drive", "drive_recientes", "pc_ejecutar") for n in nombres))
 
     def test_arranca_sin_chat_id_para_poder_descubrirlo(self):
         enviados = []
@@ -2863,6 +2863,114 @@ class TestGoogleMovil(unittest.TestCase):
         with mock.patch("telegram_bot.requests.get", return_value=mock.Mock(content=b'{"a": 1}', raise_for_status=lambda: None)):
             bot._importar_token_google({"file_name": "token.json", "file_id": "A", "file_size": 20}, {"message_id": 78})
         self.assertIn("no es un token.json", env[-1])
+
+class TestCanalRemoto(unittest.TestCase):
+    CLAVE = "clave-secreta-de-prueba-123456789"
+
+    def setUp(self):
+        import canal_remoto as c
+        self.c = c
+        p = mock.patch.object(config, "PC_REMOTO_CLAVE", self.CLAVE, create=True)
+        p.start(); self.addCleanup(p.stop)
+        c._visto.clear()
+
+    def test_sin_clave_esta_apagado(self):
+        with mock.patch.object(config, "PC_REMOTO_CLAVE", "corta", create=True):
+            self.assertFalse(self.c.disponible())
+            self.assertIsNone(self.c.iniciar(lambda t: "x"))
+            self.assertIn("apagado", self.c.enviar_orden("abre claude"))
+
+    def test_sellar_y_abrir_ida_y_vuelta_y_no_se_lee_en_claro(self):
+        t = self.c.sellar({"k": "orden", "c": "abre Claude ñandú"})
+        self.assertNotIn("Claude", t)
+        self.assertNotIn("abre", t)
+        m = self.c.abrir(t)
+        self.assertEqual((m["k"], m["c"]), ("orden", "abre Claude ñandú"))
+
+    def test_rechaza_manipulados_repetidos_caducados_y_de_otra_clave(self):
+        t = self.c.sellar({"k": "orden", "c": "a"})
+        self.assertIsNotNone(self.c.abrir(t))
+        self.assertIsNone(self.c.abrir(t))                               # repetición
+        malo = self.c.sellar({"k": "orden", "c": "b"})
+        malo = malo[:-4] + ("AAAA" if not malo.endswith("AAAA") else "BBBB")
+        self.assertIsNone(self.c.abrir(malo))                            # firma rota
+        viejo = self.c.sellar({"k": "orden", "c": "c"})
+        self.assertIsNone(self.c.abrir(viejo, reloj=lambda: time.time() + 600))
+        otro = self.c.sellar({"k": "orden", "c": "d"})
+        with mock.patch.object(config, "PC_REMOTO_CLAVE", "otra-clave-distinta-1234567890123", create=True):
+            self.assertIsNone(self.c.abrir(otro))
+        for basura in ("", "xx", "????", None):
+            self.assertIsNone(self.c.abrir(basura))
+
+    def test_el_buzon_depende_de_la_clave(self):
+        a = self.c.buzon()
+        with mock.patch.object(config, "PC_REMOTO_CLAVE", "otra-clave-distinta-1234567890123", create=True):
+            self.assertNotEqual(a, self.c.buzon())
+        self.assertTrue(a.startswith("jarvis-"))
+        self.assertNotIn(self.CLAVE, a)
+
+    def test_el_pc_ejecuta_la_orden_y_responde(self):
+        publicados, dichos, recibidas = [], [], []
+        orden = self.c.sellar({"k": "orden", "id": "i1", "c": "abre Claude"})
+        with mock.patch.object(self.c, "publicar", side_effect=publicados.append):
+            self.c._procesar(self.c.abrir(orden), lambda t: recibidas.append(t) or "Abrí Claude.", lambda q, t: dichos.append((q, t)))
+        self.assertEqual(recibidas, ["abre Claude"])
+        self.assertEqual(publicados, [{"k": "resp", "id": "i1", "r": "Abrí Claude."}])
+
+    def test_servir_ignora_lo_falso_y_ejecuta_lo_real(self):
+        import json as _j
+        parar = threading.Event()
+        buenas = []
+        real = self.c.sellar({"k": "orden", "id": "i2", "c": "abre Claude"})
+        lineas = [_j.dumps({"event": "keepalive"}), _j.dumps({"event": "message", "time": 5, "message": "basura"}),
+                  _j.dumps({"event": "message", "time": 6, "message": self.c.sellar({"k": "resp", "id": "x"})}),   # una respuesta no es una orden
+                  _j.dumps({"event": "message", "time": 7, "message": real})]
+        r = mock.MagicMock()
+        r.__enter__.return_value = r
+        r.iter_lines.return_value = lineas
+        def responder(t):
+            buenas.append(t)
+            parar.set()
+            return "ok"
+        with mock.patch.object(self.c.requests, "get", return_value=r), mock.patch.object(self.c, "publicar"):
+            self.c.servir(responder, lambda q, t: None, parar)
+        self.assertEqual(buenas, ["abre Claude"])
+
+    def test_el_celular_manda_y_recibe_la_respuesta(self):
+        import json as _j
+        enviados = []
+        def publicar(obj):
+            enviados.append(obj)
+        def get(url, **k):
+            ident = enviados[0]["id"]
+            ev = {"event": "message", "message": self.c.sellar({"k": "resp", "id": ident, "r": "Abrí Claude."})}
+            return mock.Mock(text=_j.dumps({"event": "open"}) + "\n" + _j.dumps(ev))
+        with mock.patch.object(self.c, "publicar", side_effect=publicar), mock.patch.object(self.c.requests, "get", side_effect=get):
+            self.assertEqual(self.c.enviar_orden("abre Claude", dormir=lambda s: None), "Abrí Claude.")
+        self.assertEqual(enviados[0]["c"], "abre Claude")
+
+    def test_si_el_pc_no_responde(self):
+        with mock.patch.object(self.c, "publicar"), mock.patch.object(self.c.requests, "get", return_value=mock.Mock(text="")), \
+                mock.patch.object(self.c.time, "time", side_effect=[1000, 1000, 1000, 1100, 1100]):
+            self.assertIn("El PC no respondió", self.c.enviar_orden("abre Claude", esperar=30, dormir=lambda s: None))
+
+    def test_frases_que_van_al_pc(self):
+        import atajos_movil as a
+        casos = {"en el computador abre Claude": "abre Claude", "por el PC llama a mi viejo por WhatsApp": "llama a mi viejo por WhatsApp",
+                 "abre Claude en el computador": "abre Claude", "desde mi portátil dime qué hora es": "dime qué hora es"}
+        for frase, esperado in casos.items():
+            self.assertEqual(a.para_el_pc(frase), esperado, frase)
+        for frase in ("abre whatsapp", "escríbele a Ana que estoy en el computador", "llama a mamá", "qué hay en mi pantalla"):
+            self.assertIsNone(a.para_el_pc(frase), frase)
+
+    def test_jarvis_movil_manda_al_pc_sin_ejecutar_nada_en_el_celular(self):
+        pc, cel = [], []
+        def modelo(m):
+            raise AssertionError("no debía llegar al modelo")
+        with mock.patch.dict(jarvis_movil.HERRAMIENTAS, {"pc_ejecutar": lambda orden: pc.append(orden) or "En el PC: Abrí Claude.",
+                                                         "celular_abrir_app": lambda n: cel.append(n) or "x"}):
+            r = jarvis_movil.Jarvis(llamar_modelo=modelo).responder("en el computador abre Claude")
+        self.assertEqual((pc, cel, r), (["abre Claude"], [], "En el PC: Abrí Claude."))
 
 
 if __name__ == "__main__":

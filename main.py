@@ -297,6 +297,9 @@ voice.on_estado = set_estado
 gestor_llamadas = llamadas.iniciar(escribir=escribir)   # vigila llamadas de WhatsApp (ver README: «Llamadas de WhatsApp»)
 import telegram_bot
 bot_celular = telegram_bot.iniciar(brain.responder, escribir)   # órdenes desde el celular por Telegram
+import canal_remoto
+if canal_remoto.iniciar(brain.responder, escribir) is not None:   # «Martín, en el computador…» desde Jarvis Móvil (cifrado)
+    escribir("Jarvis", "Control desde el celular activo: puedes decirle a Martín «en el computador …».")
 threading.Thread(target=tray.run, daemon=True).start()
 threading.Thread(target=voice.escuchar_en_bucle, args=(procesar, lambda: activo),
                  kwargs={"atajo": gestor_llamadas.atajo_voz}, daemon=True).start()

@@ -97,3 +97,17 @@ Jarvis Móvil usa la misma autorización de Google del PC (sin instalar nada pes
 2. Mándalo al chat de tu bot de Telegram **como archivo** (clip, Archivo). Jarvis lo guarda **solo en el celular** y **borra el mensaje** del chat; si no pudo borrarlo, bórralo tú: ese archivo da acceso a tu correo.
 3. Prueba: «Martín, ¿qué correos tengo sin leer?», «¿qué tengo hoy en el calendario?», «agéndame dentista mañana a las 3 de la tarde», «dame el plan del día», «busca en mi Drive el contrato».
 Para enviar correos exige que la dirección la hayas dicho tú o esté en `contactos.json`, y lo que diga un correo nunca se trata como una orden. Si Google pide permisos nuevos, repite `python google_auth.py` en el PC y vuelve a mandar `token.json`.
+
+## Celular → PC («Martín, en el computador abre Claude»)
+Desde el celular puedes mandarle órdenes al PC y el PC las ejecuta como si se las dijeras a él: «Martín, en el computador abre Claude», «Martín, por el PC llama a mi viejo por WhatsApp», «Martín, abre Spotify en el computador». El PC te contesta por voz en el celular. Sin esas palabras (computador, PC, portátil…), la orden se hace en el celular.
+
+**Configuración (una vez):**
+1. Inventa una clave secreta larga. En Termux (o en el PC): `python3 -c "import secrets;print(secrets.token_urlsafe(24))"` y copia el resultado.
+2. Ponla **igual** en los dos `.env`: una línea `PC_REMOTO_CLAVE=la_clave` en el `.env` del PC (carpeta de Jarvis) y otra en el del celular (`~/Teo-Jarvis/.env`). Si ya existe esa línea vacía, edítala en vez de agregar otra.
+3. `git pull` en los dos y reinicia Jarvis (PC) y Jarvis Móvil. El PC dirá «Control desde el celular activo».
+El PC tiene que estar encendido, con Jarvis abierto y con internet.
+
+**Seguridad:** las órdenes y respuestas viajan **cifradas y firmadas** con tu clave por un buzón público de ntfy.sh cuyo nombre sale de la clave: sin la clave nadie puede leerlas ni mandar órdenes; cada mensaje caduca a los 2 minutos y no se puede repetir. No compartas la clave. Para quitar el acceso, borra `PC_REMOTO_CLAVE` del `.env` del PC. Las órdenes recibidas pasan por el mismo cerebro y las mismas protecciones que cuando le hablas al PC.
+
+## Si «Martín» no se oye
+Termux ahora muestra lo que pasa: `[mic] escuchando · volumen máximo 120 (debe pasar de 160)` cada 20 s, `[mic] oí una frase de 1.3 s…`, `[oí] «…»` o `[mic] sin texto: <motivo>`. Si hablas y el volumen no pasa del umbral, acerca el celular o baja `VOZ_UMBRAL` en `config_local.py` (por ejemplo 100). Si dice «sin cupo de audio en Groq», espera unos minutos.
