@@ -3155,3 +3155,23 @@ class TestWhisperServidor(unittest.TestCase):
         mic._servidor.update(proc=None, malo=False)
         with mock.patch.object(mic, "_binario_servidor", return_value=""):
             self.assertFalse(mic.iniciar_servidor_local())
+
+
+class TestCanalRemotoRapido(unittest.TestCase):
+    def test_el_pc_lee_el_flujo_sin_buffer(self):
+        import canal_remoto as c
+        pedidos = []
+
+        class R:
+            def __enter__(s): return s
+            def __exit__(s, *a): return False
+            def raise_for_status(s): pass
+
+            def iter_lines(s, chunk_size=512):
+                pedidos.append(chunk_size)
+                return iter([])
+        parar = threading.Event()
+        with mock.patch.object(c.requests, "get", return_value=R()), mock.patch.object(c, "_url", return_value="http://x"):
+            parar.wait = lambda t: parar.set()
+            c.servir(lambda o: "", parar=parar)
+        self.assertEqual(pedidos[0], 1)

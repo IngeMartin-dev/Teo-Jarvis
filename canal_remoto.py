@@ -85,7 +85,7 @@ def publicar(obj: dict):
 
 
 # ----------------------------- lado del CELULAR -----------------------------
-def enviar_orden(orden: str, esperar: float = 30.0, pausa: float = 1.0, dormir=time.sleep, destino: str = "pc") -> str:
+def enviar_orden(orden: str, esperar: float = 45.0, pausa: float = 0.4, dormir=time.sleep, destino: str = "pc") -> str:
     """Manda la orden al PC (destino="pc") o al celular (destino="cel") y espera su respuesta. Devuelve lo que contestó (o por qué no hubo)."""
     nombre = "PC" if destino == "pc" else "celular"
     if ejecutando_remota():
@@ -116,7 +116,8 @@ def enviar_orden(orden: str, esperar: float = 30.0, pausa: float = 1.0, dormir=t
                     return m.get("r") or "Listo."
         except requests.RequestException:
             continue
-    return (f"El {nombre} no respondió: puede estar apagado, sin internet o con Jarvis cerrado.")
+    return (f"El {nombre} no respondió a tiempo: la orden ya salió, así que puede que la ejecute en un momento; "
+            f"si no pasa nada, revisa que esté prendido, con internet y con Jarvis abierto.")
 
 
 def pc_ejecutar(orden: str) -> str:
@@ -174,7 +175,7 @@ def servir(responder, escribir=lambda q, t: None, parar: threading.Event | None 
             with requests.get(_url() + "/json", params={"since": str(desde)}, stream=True, timeout=(10, 90)) as r:
                 r.raise_for_status()
                 espera = 2
-                for linea in r.iter_lines():
+                for linea in r.iter_lines(chunk_size=1):       # chunk_size=1: entrega cada línea al llegar (con 512 la orden esperaba ~25-45 s)
                     if parar.is_set():
                         return
                     if not linea:
