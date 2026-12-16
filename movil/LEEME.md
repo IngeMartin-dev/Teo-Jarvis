@@ -117,3 +117,6 @@ Termux ahora muestra lo que pasa: `[mic] escuchando · volumen máximo 120 (debe
 
 ### Cuidar el cupo gratis de Groq (audio)
 Jarvis Móvil solo manda a transcribir frases que parecen voz de verdad (mínimo 0,4 s de voz y casi toda la frase sonando, nada de golpes), recorta el silencio del final, descarta lo que dure más de 6 s, manda como máximo 6 frases por minuto, 600 s de audio por hora y 3600 por día, y si Groq dice «sin cupo» deja de enviar hasta que se libere. Se ajusta en `config_local.py`: `VOZ_MAX_POR_MINUTO`, `VOZ_PRESUPUESTO_HORA`, `VOZ_PRESUPUESTO_DIA`, `VOZ_MAX_SEG`. Si el sitio es muy ruidoso (TV, calle), sube `VOZ_UMBRAL` (por ejemplo 800).
+
+### Motor de voz: Android (gratis) o continuo (Groq)
+Por defecto (`VOZ_MOTOR = "android"`) el celular transcribe con el **reconocedor de Android**: no gasta nada de Groq, y solo si lo que oye empieza con «Martín» se lo manda a la IA; todo lo demás se descarta ahí mismo. Su costo: Android hace un pitido corto cada vez que empieza a escuchar. Para el micrófono sin pitido (que transcribe con Groq y gasta cupo) pon `VOZ_MOTOR = "continuo"` en `config_local.py`. Si tu `config_local.py` ya tiene una línea `VOZ_MOTOR`, bórrala o cámbiala.

@@ -76,39 +76,6 @@ def hablar(texto: str, run=subprocess.run):
         pass
 
 
-def bucle(responder, parar, escuchar=escuchar_una_vez, decir=hablar, avisar=print):
-    """Escucha, filtra por «Jarvis», ejecuta y contesta en voz alta. Termina cuando `parar` se activa."""
-    errores = 0
-    while not parar.is_set():
-        try:
-            texto = escuchar()
-        except FileNotFoundError:
-            avisar("No encuentro termux-speech-to-text: instala la app Termux:API (F-Droid) y `pkg install termux-api`.")
-            return
-        if not texto:
-            errores += 1
-            parar.wait(min(1 + errores, 10) * _PAUSA)          # sin habla o sin micrófono: espera más cada vez
-            continue
-        errores = 0
-        estaba_armado = voice.armado()
-        accion, comando = voice.clasificar(texto, False, estaba_armado, _wake())
-        avisar(f"[oí] «{texto}» -> " + {"ignorar": f"ignorado (no empezó con «{config.NOMBRE_MOVIL}»)", "fin": "despedida",
-                                       "solo_clave": f"solo «{config.NOMBRE_MOVIL}»", "comando": "orden"}[accion])
-        if accion == "ignorar":
-            continue                                              # no empezó con «Jarvis»: no era para él
-        voice.desarmar()
-        if accion == "fin":
-            decir("Aquí estaré cuando me necesites.")
-        elif accion == "solo_clave":
-            decir("Dime.")
-            voice.armar(_seguimiento())                           # solo tras un «Martín» suelto: la siguiente frase no necesita la palabra
-        else:
-            salida = responder(comando)
-            decir(salida)
-            if salida.rstrip().endswith("?") and getattr(config, "MOVIL_SEGUIMIENTO_PREGUNTAS", False):
-                voice.armar(_seguimiento())                       # (opcional) te hizo una pregunta: aceptas la respuesta sin la palabra
-
-
 def _atender(texto, responder, decir, avisar):
     """Decide qué hacer con una frase ya transcrita (misma lógica que el motor de Android)."""
     texto = _limpio(texto)
@@ -137,6 +104,23 @@ def _atender(texto, responder, decir, avisar):
         decir(salida)
         if salida.rstrip().endswith("?") and getattr(config, "MOVIL_SEGUIMIENTO_PREGUNTAS", False):
             voice.armar(_seguimiento())
+
+
+def bucle(responder, parar, escuchar=escuchar_una_vez, decir=hablar, avisar=print):
+    """Escucha, filtra por «Jarvis», ejecuta y contesta en voz alta. Termina cuando `parar` se activa."""
+    errores = 0
+    while not parar.is_set():
+        try:
+            texto = escuchar()
+        except FileNotFoundError:
+            avisar("No encuentro termux-speech-to-text: instala la app Termux:API (F-Droid) y `pkg install termux-api`.")
+            return
+        if not texto:
+            errores += 1
+            parar.wait(min(1 + errores, 10) * _PAUSA)          # sin habla o sin micrófono: espera más cada vez
+            continue
+        errores = 0
+        _atender(texto, responder, decir, avisar)          # sin «Martín» se descarta aquí mismo, sin gastar nada de IA
 
 
 def bucle_continuo(responder, parar, audio, transcribir, decir=hablar, avisar=print, hilos=True):
