@@ -3125,3 +3125,33 @@ class TestWhisperLocal(unittest.TestCase):
                                          decir=dichos.append, avisar=lambda *_: None, hilos=False, local=True)
         self.assertEqual(len(resp), 1)
         self.assertIn("hora", resp[0])
+
+
+class TestWhisperServidor(unittest.TestCase):
+    def setUp(self):
+        import microfono_movil as mic
+        self.mic = mic
+        self.prev = dict(mic._servidor)
+
+    def tearDown(self):
+        self.mic._servidor.clear()
+        self.mic._servidor.update(self.prev)
+
+    def test_usa_servidor_si_responde_y_cae_al_cli_si_no(self):
+        mic = self.mic
+        mic._servidor.update(proc=types.SimpleNamespace(poll=lambda: None), puerto=1, malo=False)
+        ok = types.SimpleNamespace(status_code=200, json=lambda: {"text": " Martín, hola [BLANK_AUDIO]"})
+        with mock.patch.object(mic, "_binario_whisper", return_value="/x"), mock.patch.object(mic._http, "post", return_value=ok):
+            self.assertEqual(mic.transcribir_local(b"\0" * 3200), "Martín, hola")
+        llamado = []
+        with mock.patch.object(mic, "_binario_whisper", return_value="/x"), mock.patch.object(mic, "_modelo_whisper", return_value="/m"), \
+                mock.patch.object(mic._http, "post", side_effect=OSError):
+            r = mic.transcribir_local(b"\0" * 3200, run=lambda c, **k: llamado.append(c) or types.SimpleNamespace(returncode=0, stdout="hola"))
+        self.assertEqual(r, "hola")
+        self.assertIn("-bs", llamado[0])
+
+    def test_servidor_no_disponible_no_rompe(self):
+        mic = self.mic
+        mic._servidor.update(proc=None, malo=False)
+        with mock.patch.object(mic, "_binario_servidor", return_value=""):
+            self.assertFalse(mic.iniciar_servidor_local())

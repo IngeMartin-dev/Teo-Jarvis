@@ -206,9 +206,73 @@ def whisper_local_listo() -> bool:
 _RUIDO_LOCAL = re.compile(r"\[[^\]]*\]|\([^)]*\)|♪+|(?i:subt[ií]tulos?[^.]*|gracias por ver[^.]*|amara\.org[^.]*)")
 
 
+_servidor = {"proc": None, "puerto": 0, "malo": False}
+
+
+def _binario_servidor() -> str:
+    base = os.path.expanduser(getattr(config, "WHISPER_RUTA", "~/whisper.cpp"))
+    for rel in ("build/bin/whisper-server", "server"):
+        ruta = os.path.join(base, rel)
+        if os.path.isfile(ruta):
+            return ruta
+    return ""
+
+
+def iniciar_servidor_local(popen=subprocess.Popen, espera=time.sleep) -> bool:
+    """Deja whisper.cpp cargado en memoria (whisper-server): cada frase ya no paga volver a leer el modelo (~0,5-1,5 s)."""
+    if _servidor["proc"] and _servidor["proc"].poll() is None:
+        return True
+    binario, modelo = _binario_servidor(), _modelo_whisper()
+    if _servidor["malo"] or not binario or not modelo or not getattr(config, "WHISPER_SERVIDOR", True):
+        return False
+    puerto = int(getattr(config, "WHISPER_PUERTO", 8178))
+    try:
+        _servidor["proc"] = popen([binario, "-m", modelo, "-l", "es", "-t", str(getattr(config, "WHISPER_HILOS", 4)), "-bs", "1", "-bo", "1",
+                                   "--host", "127.0.0.1", "--port", str(puerto)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _servidor["puerto"] = puerto
+        for _ in range(40):                                  # hasta ~8 s para que cargue el modelo
+            espera(0.2)
+            if _servidor["proc"].poll() is not None:
+                break
+            try:
+                requests.get(f"http://127.0.0.1:{puerto}/", timeout=1)
+                return True
+            except requests.RequestException:
+                continue
+    except Exception:
+        pass
+    _servidor["malo"] = True                                # no insistir: se usa el modo normal (un proceso por frase)
+    return False
+
+
+def detener_servidor_local():
+    p = _servidor.get("proc")
+    if p and p.poll() is None:
+        p.terminate()
+    _servidor["proc"] = None
+
+
+def _via_servidor(pcm: bytes) -> "str | None":
+    if not (_servidor["proc"] and _servidor["proc"].poll() is None):
+        return None
+    try:
+        r = _http.post(f"http://127.0.0.1:{_servidor['puerto']}/inference", timeout=getattr(config, "WHISPER_TIMEOUT", 25),
+                       data={"response_format": "json", "temperature": "0", "language": "es"},
+                       files={"file": ("voz.wav", a_wav(pcm), "audio/wav")})
+        if r.status_code != 200:
+            return None
+        return r.json().get("text", "")
+    except Exception:
+        return None
+
+
 def transcribir_local(pcm: bytes, nombre: str = "Martín", run=subprocess.run) -> str:
     """Transcribe en el propio celular con whisper.cpp (sin internet, sin cupo, sin pitidos). '' si falla o no era voz."""
     binario, modelo = _binario_whisper(), _modelo_whisper()
+    rapido = _via_servidor(pcm) if binario else None
+    if rapido is not None:
+        ultimo["error"] = ""
+        return " ".join(_RUIDO_LOCAL.sub(" ", rapido).split())
     if not binario or not modelo:
         ultimo["error"] = "whisper.cpp no está instalado (ejecuta movil/instalar_whisper.sh)"
         return ""
@@ -217,7 +281,7 @@ def transcribir_local(pcm: bytes, nombre: str = "Martín", run=subprocess.run) -
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
             f.write(a_wav(pcm))
             ruta = f.name
-        r = run([binario, "-m", modelo, "-f", ruta, "-l", "es", "-nt", "-np", "-t", str(getattr(config, "WHISPER_HILOS", 4))],
+        r = run([binario, "-m", modelo, "-f", ruta, "-l", "es", "-nt", "-np", "-t", str(getattr(config, "WHISPER_HILOS", 4)), "-bs", "1", "-bo", "1", "-nf"],
                 capture_output=True, text=True, timeout=getattr(config, "WHISPER_TIMEOUT", 25))
         ultimo["error"] = ""
         if r.returncode != 0:
