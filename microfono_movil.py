@@ -32,11 +32,12 @@ def rms(frame: bytes) -> float:
 class Segmentador:
     """Corta el audio continuo en frases: empieza cuando sube el volumen sobre el ruido de fondo y termina tras un silencio."""
 
-    def __init__(self, umbral_min=None, silencio_fin_ms=None, max_ms=None, min_ms=300, preroll_ms=500, factor=2.0):
+    def __init__(self, umbral_min=None, silencio_fin_ms=None, max_ms=None, min_ms=500, preroll_ms=300, factor=2.5, min_voz_ms=400, min_ratio=0.4):
         self.umbral_min = umbral_min if umbral_min is not None else getattr(config, "VOZ_UMBRAL", 150)
         self.max_ms = max_ms if max_ms is not None else int(getattr(config, "VOZ_MAX_SEG", 8) * 1000)
         silencio_fin_ms = silencio_fin_ms or int(getattr(config, "VOZ_SILENCIO_MS", 550))   # tras ese silencio, la frase se da por terminada
         self.silencio_fin_ms, self.min_ms, self.factor = silencio_fin_ms, min_ms, factor
+        self.min_voz_frames, self.min_ratio = max(1, min_voz_ms // FRAME_MS), min_ratio     # cuánta parte de la frase debe ser voz: descarta golpes y ruidos sueltos
         self.preroll = deque(maxlen=max(1, preroll_ms // FRAME_MS))
         self.floor = 80.0                       # ruido de fondo estimado; se ajusta solo
         self.nivel_max = 0.0                    # volumen más alto desde la última vez que se leyó (para el aviso de estado)
@@ -47,6 +48,7 @@ class Segmentador:
         self.ignorando = False                  # frase demasiado larga: se descarta hasta que haya silencio
         self.buf = bytearray()
         self.frames = 0
+        self.voz_frames = 0
         self.sil = 0
         self.preroll.clear()
 
@@ -57,7 +59,7 @@ class Segmentador:
         voz = nivel >= max(self.umbral_min, self.floor * self.factor)
         if not self.en_voz:
             if voz:
-                self.en_voz, self.buf, self.frames, self.sil = True, bytearray(b"".join(self.preroll)), 1, 0
+                self.en_voz, self.buf, self.frames, self.sil, self.voz_frames = True, bytearray(b"".join(self.preroll)), 1, 0, 1
                 self.buf += frame
                 self.preroll.clear()
             else:
@@ -66,6 +68,7 @@ class Segmentador:
             return None
         self.frames += 1
         self.sil = 0 if voz else self.sil + 1
+        self.voz_frames += 1 if voz else 0
         if not self.ignorando:
             self.buf += frame
             if self.frames * FRAME_MS > self.max_ms:        # demasiado larga: no es una orden, es una conversación
@@ -75,8 +78,11 @@ class Segmentador:
             # con tope para no dejar de oírte después de una charla larga.
             self.floor = min(1000.0, 0.9 * self.floor + 0.1 * nivel)
         if self.sil * FRAME_MS >= self.silencio_fin_ms:
-            util = (self.frames - self.sil) * FRAME_MS
-            seg = bytes(self.buf) if not self.ignorando and util >= self.min_ms else None
+            util_frames = self.frames - self.sil
+            ok = (not self.ignorando and util_frames * FRAME_MS >= self.min_ms and self.voz_frames >= self.min_voz_frames
+                  and self.voz_frames / max(1, util_frames) >= self.min_ratio)
+            # se recorta el silencio del final (menos segundos de audio que pagar al transcribir), dejando 100 ms
+            seg = bytes(self.buf[:max(0, len(self.buf) - max(0, self.sil - 1) * FRAME_BYTES)]) if ok else None
             self.reiniciar()
             return seg
         return None
@@ -85,7 +91,8 @@ class Segmentador:
 class LimiteRitmo:
     """Máximo de transcripciones por minuto (para no gastar de golpe el cupo gratis de Groq)."""
 
-    def __init__(self, por_minuto=15, reloj=time.time):
+    def __init__(self, por_minuto=None, reloj=time.time):
+        por_minuto = por_minuto or int(getattr(config, "VOZ_MAX_POR_MINUTO", 6))
         self.por_minuto, self.reloj, self.t = por_minuto, reloj, collections.deque()
 
     def permite(self) -> bool:
@@ -96,6 +103,31 @@ class LimiteRitmo:
             return False
         self.t.append(ahora)
         return True
+
+
+class Presupuesto:
+    """Tope de segundos de audio que se mandan a transcribir por hora y por día (el cupo gratis de Groq es limitado)."""
+
+    def __init__(self, hora=None, dia=None, reloj=time.time):
+        self.hora = hora if hora is not None else int(getattr(config, "VOZ_PRESUPUESTO_HORA", 600))
+        self.dia = dia if dia is not None else int(getattr(config, "VOZ_PRESUPUESTO_DIA", 3600))
+        self.reloj, self.gastos = reloj, collections.deque()
+
+    def _suma(self, ventana):
+        ahora = self.reloj()
+        return sum(s for t, s in self.gastos if ahora - t <= ventana)
+
+    def permite(self, segundos: float) -> bool:
+        ahora = self.reloj()
+        while self.gastos and ahora - self.gastos[0][0] > 86400:
+            self.gastos.popleft()
+        if self._suma(3600) + segundos > self.hora or self._suma(86400) + segundos > self.dia:
+            return False
+        self.gastos.append((ahora, segundos))
+        return True
+
+    def usado_hora(self) -> float:
+        return self._suma(3600)
 
 
 def a_wav(pcm: bytes) -> bytes:
@@ -135,6 +167,12 @@ def transcribir(pcm: bytes, nombre: str = "Martín") -> str:
                                 "temperature": "0"},
                           files={"file": ("voz.wav", a_wav(pcm), "audio/wav")})
         ultimo["error"] = ""
+        if r.status_code == 429:
+            try:
+                espera = float(r.headers.get("retry-after", 300))
+            except (TypeError, ValueError, AttributeError):
+                espera = 300.0
+            ultimo["pausa_hasta"] = time.time() + min(max(espera, 60.0), 3600.0)      # no insistir mientras no haya cupo
         if r.status_code != 200:
             ultimo["error"] = {401: "la clave de Groq no sirve (revisa GROQ_API_KEY)", 429: "sin cupo de audio en Groq por ahora"}.get(
                 r.status_code, f"Groq respondió {r.status_code}")

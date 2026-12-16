@@ -1779,6 +1779,51 @@ class TestJarvisMovil(unittest.TestCase):
         self.assertTrue(any("oí una frase" in a for a in avisos), avisos)
         self.assertTrue(any("sin texto: sin cupo de audio" in a for a in avisos), avisos)
 
+    def test_golpes_y_ruidos_sueltos_no_gastan_cupo(self):
+        import microfono_movil as mic
+        fuerte, quieto = b"\x00\x40" * 1600, b"\x00\x00" * 1600
+        def correr(frames):
+            seg, salidas = mic.Segmentador(umbral_min=100), []
+            for f in frames:
+                if (r := seg.feed(f)) is not None:
+                    salidas.append(r)
+            return salidas
+        self.assertEqual(correr([fuerte] * 2 + [quieto] * 10), [])                 # un golpe de 0,2 s
+        self.assertEqual(correr([fuerte, quieto, quieto, fuerte, quieto, quieto, fuerte] + [quieto] * 10), [])   # ruido a ratos, poca voz
+        voz = correr([fuerte] * 10 + [quieto] * 10)
+        self.assertEqual(len(voz), 1)                                              # una frase real sí pasa
+
+    def test_se_recorta_el_silencio_del_final(self):
+        import microfono_movil as mic
+        seg = mic.Segmentador(umbral_min=100)
+        out = None
+        for f in [b"\x00\x40" * 1600] * 10 + [b"\x00\x00" * 1600] * 10:
+            out = seg.feed(f) or out
+        self.assertLessEqual(len(out) / (mic.RATE * 2), 1.3)                       # ~1 s de voz + 0,1 s de cola, no 1,6 s
+
+    def test_presupuesto_de_audio_por_hora(self):
+        import microfono_movil as mic
+        t = [0.0]
+        p = mic.Presupuesto(hora=10, dia=100, reloj=lambda: t[0])
+        self.assertTrue(p.permite(6))
+        self.assertFalse(p.permite(6))                                             # se pasaría de 10 s en la hora
+        t[0] = 3700
+        self.assertTrue(p.permite(6))                                              # otra hora, otra cuenta
+
+    def test_con_429_deja_de_mandar_audio_un_rato(self):
+        import microfono_movil as mic
+        r = mock.Mock(status_code=429, headers={"retry-after": "120"})
+        with mock.patch.object(mic._http, "post", return_value=r):
+            self.assertEqual(mic.transcribir(b"\x00\x10" * 16000), "")
+        self.assertGreater(mic.ultimo["pausa_hasta"], time.time() + 100)
+        enviados, avisos = [], []
+        frames = [b"\x00\x40" * 1600] * 10 + [b"\x00\x00" * 1600] * 10
+        escucha_movil.bucle_continuo(lambda c: "ok", threading.Event(), iter(frames), lambda p, n: enviados.append(1) or "", decir=lambda t: None,
+                                     avisar=avisos.append, hilos=False)
+        self.assertEqual(enviados, [])                                             # en pausa: no se manda nada a Groq
+        self.assertTrue(any("no tiene cupo de audio" in a for a in avisos), avisos)
+        mic.ultimo["pausa_hasta"] = 0
+
     def test_error_del_modelo_dice_el_motivo(self):
         jarvis_movil._agotado.clear()
         r429 = mock.Mock(status_code=429); r429.json.return_value = {"error": {"message": "Rate limit reached"}}

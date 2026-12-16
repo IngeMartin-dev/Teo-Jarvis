@@ -114,3 +114,6 @@ Funciona al revés con la misma clave: desde el PC dices «Jarvis, en el celular
 
 ## Si «Martín» no se oye
 Termux ahora muestra lo que pasa: `[mic] escuchando · volumen máximo 120 (debe pasar de 160)` cada 20 s, `[mic] oí una frase de 1.3 s…`, `[oí] «…»` o `[mic] sin texto: <motivo>`. Si hablas y el volumen no pasa del umbral, acerca el celular o baja `VOZ_UMBRAL` en `config_local.py` (por ejemplo 100). Si dice «sin cupo de audio en Groq», espera unos minutos.
+
+### Cuidar el cupo gratis de Groq (audio)
+Jarvis Móvil solo manda a transcribir frases que parecen voz de verdad (mínimo 0,4 s de voz y casi toda la frase sonando, nada de golpes), recorta el silencio del final, descarta lo que dure más de 6 s, manda como máximo 6 frases por minuto, 600 s de audio por hora y 3600 por día, y si Groq dice «sin cupo» deja de enviar hasta que se libere. Se ajusta en `config_local.py`: `VOZ_MAX_POR_MINUTO`, `VOZ_PRESUPUESTO_HORA`, `VOZ_PRESUPUESTO_DIA`, `VOZ_MAX_SEG`. Si el sitio es muy ruidoso (TV, calle), sube `VOZ_UMBRAL` (por ejemplo 800).

@@ -144,6 +144,12 @@ def bucle_continuo(responder, parar, audio, transcribir, decir=hablar, avisar=pr
     si empieza con la palabra clave, la ejecuta. Mientras Jarvis procesa y habla no escucha (para no oírse a sí mismo)."""
     import microfono_movil as mic
     seg, limite, ocupado = mic.Segmentador(), mic.LimiteRitmo(), threading.Event()
+    presupuesto, avisado = mic.Presupuesto(), {}
+
+    def avisar_poco(clave, texto, cada=600):                   # el mismo aviso no se repite más de una vez cada 10 min
+        if time.time() - avisado.get(clave, 0) > cada:
+            avisado[clave] = time.time()
+            avisar(texto)
 
     def trabajar(pcm):
         try:
@@ -175,9 +181,17 @@ def bucle_continuo(responder, parar, audio, transcribir, decir=hablar, avisar=pr
         pcm = seg.feed(frame)
         if pcm is None:
             continue
+        segundos = len(pcm) / (mic.RATE * 2)
+        pausa = getattr(mic, "ultimo", {}).get("pausa_hasta", 0)
+        if pausa > time.time():
+            avisar_poco("pausa", f"[mic] Groq no tiene cupo de audio ahora; dejo de transcribir {int((pausa - time.time()) / 60) + 1} min para no gastar más.")
+            continue
+        if not presupuesto.permite(segundos):
+            avisar_poco("presupuesto", f"[mic] ya usé {presupuesto.usado_hora():.0f} s de audio esta hora (tope VOZ_PRESUPUESTO_HORA); espero para cuidar el cupo gratis.")
+            continue
         avisar(f"[mic] oí una frase de {len(pcm) / (mic.RATE * 2):.1f} s, transcribiendo…")
         if not limite.permite():
-            avisar("[mic] demasiadas frases por minuto; espero un momento para cuidar el cupo gratis.")
+            avisar_poco("ritmo", "[mic] demasiadas frases por minuto; espero un momento para cuidar el cupo gratis.", 60)
             continue
         ocupado.set()
         if hilos:
