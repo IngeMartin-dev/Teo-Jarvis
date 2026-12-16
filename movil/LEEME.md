@@ -109,5 +109,8 @@ El PC tiene que estar encendido, con Jarvis abierto y con internet.
 
 **Seguridad:** las órdenes y respuestas viajan **cifradas y firmadas** con tu clave por un buzón público de ntfy.sh cuyo nombre sale de la clave: sin la clave nadie puede leerlas ni mandar órdenes; cada mensaje caduca a los 2 minutos y no se puede repetir. No compartas la clave. Para quitar el acceso, borra `PC_REMOTO_CLAVE` del `.env` del PC. Las órdenes recibidas pasan por el mismo cerebro y las mismas protecciones que cuando le hablas al PC.
 
+### PC → celular («Jarvis, en el celular abre WhatsApp»)
+Funciona al revés con la misma clave: desde el PC dices «Jarvis, en el celular abre WhatsApp», «Jarvis, en mi cel escríbele a Ana que ya voy» o «Jarvis, en el celular ¿qué hay en la pantalla?» y **Jarvis Móvil** lo ejecuta en el celular (sin cable ni ADB desde el PC) y te cuenta lo que pasó. Necesita que Jarvis Móvil esté abierto en Termux y con internet. Con `PC_REMOTO_CLAVE` puesta, «en el celular…» en el PC va por este camino en lugar del cable. Una orden recibida de un lado no se puede reenviar al otro (evita bucles).
+
 ## Si «Martín» no se oye
 Termux ahora muestra lo que pasa: `[mic] escuchando · volumen máximo 120 (debe pasar de 160)` cada 20 s, `[mic] oí una frase de 1.3 s…`, `[oí] «…»` o `[mic] sin texto: <motivo>`. Si hablas y el volumen no pasa del umbral, acerca el celular o baja `VOZ_UMBRAL` en `config_local.py` (por ejemplo 100). Si dice «sin cupo de audio en Groq», espera unos minutos.

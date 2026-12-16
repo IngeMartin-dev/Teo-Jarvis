@@ -2954,6 +2954,65 @@ class TestCanalRemoto(unittest.TestCase):
                 mock.patch.object(self.c.time, "time", side_effect=[1000, 1000, 1000, 1100, 1100]):
             self.assertIn("El PC no respondió", self.c.enviar_orden("abre Claude", esperar=30, dormir=lambda s: None))
 
+    def test_el_celular_solo_atiende_ordenes_para_el_celular(self):
+        import json as _j
+        parar = threading.Event()
+        hechas = []
+        para_pc = self.c.sellar({"k": "orden", "id": "a1", "c": "abre Claude", "a": "pc"})
+        sin_destino = self.c.sellar({"k": "orden", "id": "a2", "c": "viejo estilo"})
+        para_cel = self.c.sellar({"k": "orden", "id": "a3", "c": "abre WhatsApp", "a": "cel"})
+        r = mock.MagicMock()
+        r.__enter__.return_value = r
+        r.iter_lines.return_value = [_j.dumps({"event": "message", "time": i, "message": m}) for i, m in enumerate((para_pc, sin_destino, para_cel), 5)]
+        def responder(t):
+            hechas.append(t)
+            parar.set()
+            return "ok"
+        with mock.patch.object(self.c.requests, "get", return_value=r), mock.patch.object(self.c, "publicar"):
+            self.c.servir(responder, lambda q, t: None, parar, destino="cel")
+        self.assertEqual(hechas, ["abre WhatsApp"])
+        # y el PC atiende las suyas y las antiguas sin destino, pero no las del celular
+        self.c._visto.clear()
+        hechas.clear()
+        parar2 = threading.Event()
+        def responder_pc(t):
+            hechas.append(t)
+            if len(hechas) == 2:
+                parar2.set()
+            return "ok"
+        with mock.patch.object(self.c.requests, "get", return_value=r), mock.patch.object(self.c, "publicar"):
+            self.c.servir(responder_pc, lambda q, t: None, parar2, destino="pc")
+        self.assertEqual(hechas, ["abre Claude", "viejo estilo"])
+
+    def test_pc_manda_al_celular_con_destino_cel(self):
+        enviados = []
+        with mock.patch.object(self.c, "publicar", side_effect=enviados.append), mock.patch.object(self.c.requests, "get", return_value=mock.Mock(text="")), \
+                mock.patch.object(self.c.time, "time", side_effect=[1000, 1000, 1000, 1100, 1100]):
+            r = self.c.celular_ejecutar("abre WhatsApp")
+        self.assertEqual(enviados[0]["a"], "cel")
+        self.assertIn("El celular no respondió", r)
+
+    def test_una_orden_recibida_no_rebota_al_otro_lado(self):
+        salida = []
+        def responder(t):
+            salida.append(self.c.pc_ejecutar("otra cosa"))          # intento de reenviar mientras se ejecuta una orden remota
+            return "ok"
+        with mock.patch.object(self.c, "publicar") as pub:
+            self.c._procesar({"k": "orden", "id": "z", "c": "abre algo"}, responder, lambda q, t: None)
+        self.assertIn("no la reenvío", salida[0])
+        self.assertEqual(pub.call_count, 1)                           # solo la respuesta, ninguna orden nueva
+
+    def test_el_pc_usa_celular_ejecutar_cuando_el_canal_esta_activo(self):
+        import tools
+        with mock.patch.object(config, "PC_REMOTO_CLAVE", self.CLAVE, create=True):
+            nombres = {f["function"]["name"] for f in tools.seleccionar("abre whatsapp en el celular")}
+        self.assertIn("celular_ejecutar", nombres)
+        self.assertNotIn("celular_abrir_app", nombres)
+        with mock.patch.object(config, "PC_REMOTO_CLAVE", "", create=True):
+            nombres = {f["function"]["name"] for f in tools.seleccionar("abre whatsapp en el celular")}
+        self.assertIn("celular_abrir_app", nombres)
+        self.assertNotIn("celular_ejecutar", nombres)
+
     def test_frases_que_van_al_pc(self):
         import atajos_movil as a
         casos = {"en el computador abre Claude": "abre Claude", "por el PC llama a mi viejo por WhatsApp": "llama a mi viejo por WhatsApp",

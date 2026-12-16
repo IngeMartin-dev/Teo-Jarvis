@@ -427,6 +427,9 @@ TOOLS_SPEC += tools_pc.SPEC
 REGISTRY.update(tools_pc.REGISTRY)
 
 # ---------- Celular Android (por ADB) ----------
+import canal_remoto
+TOOLS_SPEC += canal_remoto.SPEC_PC
+REGISTRY.update(canal_remoto.REGISTRY_PC)
 import tools_celular
 TOOLS_SPEC += tools_celular.SPEC
 REGISTRY.update(tools_celular.REGISTRY)
@@ -573,6 +576,9 @@ def seleccionar(texto: str, contexto: str = "") -> list:
         nombres |= {"confirmar_instalacion", "cancelar_instalacion"}
     if tools_pc._clic_pendiente:     # hay un clic delicado esperando confirmación
         nombres |= {"confirmar_clic_visual"}
+    if canal_remoto.disponible() and (nombres & {"celular_abrir_app", "celular_whatsapp"}):
+        # con el control remoto activo, «en el celular…» se manda a Jarvis Móvil (el celular hace todo por sí mismo, sin cable ni ADB)
+        nombres = (nombres - {n for n in nombres if n.startswith("celular_")}) | {"celular_ejecutar"}
     if tools_celular._pendiente:     # hay un toque delicado en el celular esperando confirmación
         nombres |= {"confirmar_celular_tocar"}
     return [f for f in TOOLS_SPEC if f["function"]["name"] in nombres]

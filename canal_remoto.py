@@ -15,6 +15,11 @@ import config
 _VENTANA = 120            # segundos de vida de un mensaje
 _visto: dict = {}         # identificadores ya usados (contra repeticiones)
 _MAX_ORDEN, _MAX_RESPUESTA = 400, 1200
+_local = threading.local()      # mientras se ejecuta una orden RECIBIDA no se puede reenviar otra al otro lado (evita rebotes PC<->celular)
+
+
+def ejecutando_remota() -> bool:
+    return getattr(_local, "remota", False)
 
 
 def clave() -> str:
@@ -80,8 +85,11 @@ def publicar(obj: dict):
 
 
 # ----------------------------- lado del CELULAR -----------------------------
-def enviar_orden(orden: str, esperar: float = 30.0, pausa: float = 1.0, dormir=time.sleep) -> str:
-    """Manda la orden al PC y espera su respuesta. Devuelve el texto que contestó el PC (o por qué no hubo respuesta)."""
+def enviar_orden(orden: str, esperar: float = 30.0, pausa: float = 1.0, dormir=time.sleep, destino: str = "pc") -> str:
+    """Manda la orden al PC (destino="pc") o al celular (destino="cel") y espera su respuesta. Devuelve lo que contestó (o por qué no hubo)."""
+    nombre = "PC" if destino == "pc" else "celular"
+    if ejecutando_remota():
+        return "Esta orden vino del otro dispositivo; no la reenvío para evitar rebotes."
     if not disponible():
         return ("El control del PC está apagado: pon la misma PC_REMOTO_CLAVE (mínimo 24 caracteres) en el .env del PC y del celular. "
                 "Mira movil/LEEME.md.")
@@ -90,9 +98,9 @@ def enviar_orden(orden: str, esperar: float = 30.0, pausa: float = 1.0, dormir=t
         return "Dime qué quieres que haga el PC."
     ident, desde = secrets.token_hex(6), int(time.time()) - 2
     try:
-        publicar({"k": "orden", "id": ident, "c": orden})
+        publicar({"k": "orden", "id": ident, "c": orden, "a": destino})
     except requests.RequestException:
-        return "No pude mandarle la orden al PC (¿sin internet?)."
+        return f"No pude mandarle la orden al {nombre} (¿sin internet?)."
     limite = time.time() + esperar
     while time.time() < limite:
         dormir(pausa)
@@ -108,13 +116,19 @@ def enviar_orden(orden: str, esperar: float = 30.0, pausa: float = 1.0, dormir=t
                     return m.get("r") or "Listo."
         except requests.RequestException:
             continue
-    return "El PC no respondió: puede estar apagado, sin internet o con Jarvis cerrado."
+    return (f"El {nombre} no respondió: puede estar apagado, sin internet o con Jarvis cerrado.")
 
 
 def pc_ejecutar(orden: str) -> str:
     """Herramienta de Jarvis Móvil: manda la orden al PC y devuelve lo que contestó."""
     r = enviar_orden(orden)
-    return r if r.startswith(("El PC no", "No pude", "El control", "Dime")) else f"En el PC: {r}"
+    return r if r.startswith(("El PC no", "No pude", "El control", "Dime", "Esta orden")) else f"En el PC: {r}"
+
+
+def celular_ejecutar(orden: str) -> str:
+    """Herramienta de Jarvis (PC): manda la orden al celular (Jarvis Móvil) y devuelve lo que contestó."""
+    r = enviar_orden(orden, destino="cel")
+    return r if r.startswith(("El celular no", "No pude", "El control", "Dime", "Esta orden")) else f"En el celular: {r}"
 
 
 SPEC = [{"type": "function", "function": {
@@ -123,6 +137,12 @@ SPEC = [{"type": "function", "function": {
                    "Solo si el usuario dijo expresamente que sea en el computador / PC.",
     "parameters": {"type": "object", "properties": {"orden": {"type": "string"}}, "required": ["orden"]}}}]
 REGISTRY = {"pc_ejecutar": pc_ejecutar}
+SPEC_PC = [{"type": "function", "function": {
+    "name": "celular_ejecutar",
+    "description": "Manda una orden al CELULAR del usuario (Jarvis Móvil, por internet: abrir una app, escribir o llamar por WhatsApp, ver su pantalla, "
+                   "correo, etc.) y devuelve lo que respondió. Úsala cuando diga «en el celular» / «en mi cel» y el control remoto esté activo.",
+    "parameters": {"type": "object", "properties": {"orden": {"type": "string"}}, "required": ["orden"]}}}]
+REGISTRY_PC = {"celular_ejecutar": celular_ejecutar}
 
 
 # ------------------------------- lado del PC -------------------------------
@@ -130,11 +150,14 @@ def _procesar(m: dict, responder, escribir) -> None:
     orden = " ".join(str(m.get("c", "")).split())[:_MAX_ORDEN]
     if not orden:
         return
-    escribir("Celular", orden)
+    escribir("Remoto", orden)
+    _local.remota = True
     try:
         salida = str(responder(orden))
     except Exception as e:
         salida = f"No pude hacerlo ({type(e).__name__})."
+    finally:
+        _local.remota = False
     escribir("Jarvis", salida)
     try:
         publicar({"k": "resp", "id": m.get("id"), "r": salida[:_MAX_RESPUESTA]})
@@ -142,7 +165,7 @@ def _procesar(m: dict, responder, escribir) -> None:
         pass
 
 
-def servir(responder, escribir=lambda q, t: None, parar: threading.Event | None = None):
+def servir(responder, escribir=lambda q, t: None, parar: threading.Event | None = None, destino: str = "pc"):
     """Escucha el buzón y ejecuta las órdenes auténticas del celular (una por una). Se reconecta sola."""
     parar = parar or threading.Event()
     desde, espera, bloqueo = int(time.time()), 2, threading.Lock()
@@ -162,7 +185,7 @@ def servir(responder, escribir=lambda q, t: None, parar: threading.Event | None 
                         continue
                     desde = max(desde, int(ev.get("time", desde)))
                     m = abrir(ev.get("message", "")) if ev.get("event") == "message" else None
-                    if m and m.get("k") == "orden":
+                    if m and m.get("k") == "orden" and m.get("a", "pc") == destino:
                         with bloqueo:
                             _procesar(m, responder, escribir)
         except requests.RequestException:
@@ -171,10 +194,10 @@ def servir(responder, escribir=lambda q, t: None, parar: threading.Event | None 
         espera = min(60, espera * 2)
 
 
-def iniciar(responder, escribir=lambda q, t: None):
-    """Arranca la escucha en un hilo (PC). None si no hay clave."""
+def iniciar(responder, escribir=lambda q, t: None, destino: str = "pc"):
+    """Arranca la escucha en un hilo (destino="pc" en el computador, "cel" en el celular). None si no hay clave."""
     if not disponible():
         return None
     parar = threading.Event()
-    threading.Thread(target=servir, args=(responder, escribir, parar), daemon=True, name="pc-remoto").start()
+    threading.Thread(target=servir, args=(responder, escribir, parar, destino), daemon=True, name=f"remoto-{destino}").start()
     return parar

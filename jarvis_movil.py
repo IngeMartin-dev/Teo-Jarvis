@@ -332,6 +332,12 @@ def main():
         except Exception:
             pass
     parar = threading.Event()
+    try:                                                  # órdenes que te manda el PC («Jarvis, en el celular abre WhatsApp»)
+        import canal_remoto
+        if canal_remoto.iniciar(jarvis.responder, lambda q, t: print(f"[{q}] {t}", flush=True), destino="cel") is not None:
+            print("Control desde el PC activo: puedes decirle a Jarvis «en el celular …».", flush=True)
+    except Exception:
+        pass
     threading.Thread(target=_vigilar_conexion, args=(parar, lambda t: config.TELEGRAM_CHAT_ID and bot._enviar(t)), daemon=True).start()
     if getattr(config, "VOZ_MOVIL", True):
         import escucha_movil
