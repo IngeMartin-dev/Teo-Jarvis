@@ -85,7 +85,11 @@ def publicar(obj: dict):
 
 
 # ----------------------------- lado del CELULAR -----------------------------
-def enviar_orden(orden: str, esperar: float = 45.0, pausa: float = 0.4, dormir=time.sleep, destino: str = "pc") -> str:
+_ESPERA_ACUSE = 20.0      # segundos esperando que el otro lado confirme que la recibió
+_TRAS_ACUSE = 8.0         # tras esa confirmación, segundos esperando el resultado antes de decir «se está ejecutando»
+
+
+def enviar_orden(orden: str, esperar: float = 60.0, pausa: float = 0.4, dormir=time.sleep, destino: str = "pc") -> str:
     """Manda la orden al PC (destino="pc") o al celular (destino="cel") y espera su respuesta. Devuelve lo que contestó (o por qué no hubo)."""
     nombre = "PC" if destino == "pc" else "celular"
     if ejecutando_remota():
@@ -101,8 +105,15 @@ def enviar_orden(orden: str, esperar: float = 45.0, pausa: float = 0.4, dormir=t
         publicar({"k": "orden", "id": ident, "c": orden, "a": destino})
     except requests.RequestException:
         return f"No pude mandarle la orden al {nombre} (¿sin internet?)."
-    limite = time.time() + esperar
-    while time.time() < limite:
+    inicio, acuse = time.time(), 0.0
+    while True:
+        ahora = time.time()
+        if acuse and ahora - acuse > _TRAS_ACUSE:             # el otro lado ya la recibió y la está ejecutando: no lo hago esperar más
+            return f"La orden ya llegó al {nombre} y se está ejecutando."
+        if not acuse and ahora - inicio > _ESPERA_ACUSE:
+            break
+        if ahora - inicio > esperar:
+            break
         dormir(pausa)
         try:
             r = requests.get(_url() + "/json", params={"poll": "1", "since": str(desde)}, timeout=15)
@@ -112,24 +123,27 @@ def enviar_orden(orden: str, esperar: float = 45.0, pausa: float = 0.4, dormir=t
                 except ValueError:
                     continue
                 m = abrir(ev.get("message", "")) if ev.get("event") == "message" else None
-                if m and m.get("k") == "resp" and m.get("id") == ident:
-                    return m.get("r") or "Listo."
+                if m and m.get("id") == ident:
+                    if m.get("k") == "resp":
+                        return m.get("r") or "Listo."
+                    if m.get("k") == "ack" and not acuse:
+                        acuse = time.time()
         except requests.RequestException:
             continue
-    return (f"El {nombre} no respondió a tiempo: la orden ya salió, así que puede que la ejecute en un momento; "
-            f"si no pasa nada, revisa que esté prendido, con internet y con Jarvis abierto.")
+    return (f"El {nombre} no respondió: no confirmó que recibiera la orden. Revisa que esté prendido, con internet y con Jarvis abierto "
+            f"(y actualizado: git pull).")
 
 
 def pc_ejecutar(orden: str) -> str:
     """Herramienta de Jarvis Móvil: manda la orden al PC y devuelve lo que contestó."""
     r = enviar_orden(orden)
-    return r if r.startswith(("El PC no", "No pude", "El control", "Dime", "Esta orden")) else f"En el PC: {r}"
+    return r if r.startswith(("El PC no", "La orden ya", "No pude", "El control", "Dime", "Esta orden")) else f"En el PC: {r}"
 
 
 def celular_ejecutar(orden: str) -> str:
     """Herramienta de Jarvis (PC): manda la orden al celular (Jarvis Móvil) y devuelve lo que contestó."""
     r = enviar_orden(orden, destino="cel")
-    return r if r.startswith(("El celular no", "No pude", "El control", "Dime", "Esta orden")) else f"En el celular: {r}"
+    return r if r.startswith(("El celular no", "La orden ya", "No pude", "El control", "Dime", "Esta orden")) else f"En el celular: {r}"
 
 
 SPEC = [{"type": "function", "function": {
@@ -152,6 +166,10 @@ def _procesar(m: dict, responder, escribir) -> None:
     if not orden:
         return
     escribir("Remoto", orden)
+    try:
+        publicar({"k": "ack", "id": m.get("id")})            # «ya la recibí»: el que mandó la orden no tiene que esperar a que termine
+    except requests.RequestException:
+        pass
     _local.remota = True
     try:
         salida = str(responder(orden))

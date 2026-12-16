@@ -2960,7 +2960,7 @@ class TestCanalRemoto(unittest.TestCase):
         with mock.patch.object(self.c, "publicar", side_effect=publicados.append):
             self.c._procesar(self.c.abrir(orden), lambda t: recibidas.append(t) or "Abrí Claude.", lambda q, t: dichos.append((q, t)))
         self.assertEqual(recibidas, ["abre Claude"])
-        self.assertEqual(publicados, [{"k": "resp", "id": "i1", "r": "Abrí Claude."}])
+        self.assertEqual(publicados, [{"k": "ack", "id": "i1"}, {"k": "resp", "id": "i1", "r": "Abrí Claude."}])
 
     def test_servir_ignora_lo_falso_y_ejecuta_lo_real(self):
         import json as _j
@@ -2996,7 +2996,7 @@ class TestCanalRemoto(unittest.TestCase):
 
     def test_si_el_pc_no_responde(self):
         with mock.patch.object(self.c, "publicar"), mock.patch.object(self.c.requests, "get", return_value=mock.Mock(text="")), \
-                mock.patch.object(self.c.time, "time", side_effect=[1000, 1000, 1000, 1100, 1100]):
+                mock.patch.object(self.c.time, "time", side_effect=[1000, 1000, 1000, 1100, 1100, 1100, 1100]):
             self.assertIn("El PC no respondió", self.c.enviar_orden("abre Claude", esperar=30, dormir=lambda s: None))
 
     def test_el_celular_solo_atiende_ordenes_para_el_celular(self):
@@ -3045,7 +3045,7 @@ class TestCanalRemoto(unittest.TestCase):
         with mock.patch.object(self.c, "publicar") as pub:
             self.c._procesar({"k": "orden", "id": "z", "c": "abre algo"}, responder, lambda q, t: None)
         self.assertIn("no la reenvío", salida[0])
-        self.assertEqual(pub.call_count, 1)                           # solo la respuesta, ninguna orden nueva
+        self.assertEqual(pub.call_count, 2)                           # solo acuse + respuesta, ninguna orden nueva
 
     def test_el_pc_usa_celular_ejecutar_cuando_el_canal_esta_activo(self):
         import tools
@@ -3175,3 +3175,27 @@ class TestCanalRemotoRapido(unittest.TestCase):
             parar.wait = lambda t: parar.set()
             c.servir(lambda o: "", parar=parar)
         self.assertEqual(pedidos[0], 1)
+
+
+class TestCanalRemotoAcuse(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.object(config, "PC_REMOTO_CLAVE", "clave-secreta-de-prueba-123456789", create=True)
+        p.start(); self.addCleanup(p.stop)
+
+    def test_con_acuse_y_sin_resultado_avisa_que_se_esta_ejecutando(self):
+        import canal_remoto as c, json as _j
+        enviados, reloj = [], [1000.0]
+
+        def publicar(o):
+            enviados.append(o)
+
+        def get(*a, **k):
+            ev = {"event": "message", "message": c.sellar({"k": "ack", "id": enviados[0]["id"]})}
+            return mock.Mock(text=_j.dumps(ev))
+
+        def dormir(s):
+            reloj[0] += 3
+        with mock.patch.object(c, "publicar", side_effect=publicar), mock.patch.object(c.requests, "get", side_effect=get), \
+                mock.patch.object(c.time, "time", side_effect=lambda: reloj[0]):
+            r = c.enviar_orden("abre Claude", dormir=dormir)
+        self.assertTrue(r.startswith("La orden ya llegó al PC"), r)
