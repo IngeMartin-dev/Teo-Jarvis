@@ -168,7 +168,7 @@ VOZ_PRESUPUESTO_DIA = 3600     # celular: máximo de segundos de audio por día
 VOZ_SILENCIO_MS = 550          # celular: silencio que cierra una frase (menos = responde antes; más = no te corta al respirar)
 MOVIL_MODELOS_RAPIDOS = True   # celular: prueba primero los modelos pequeños de Groq (20b, 8b…), que responden en menos de 1 s
 VOZ_MOTOR = "auto"         # celular: "auto" (micrófono continuo sin pitidos si se puede), "continuo" o "android" (reconocedor de Android, con pitido)
-VOZ_UMBRAL = 150           # celular: volumen mínimo para considerar que hablas (sube si lo activa el ruido, baja si no te oye)
+VOZ_UMBRAL = 500           # celular: volumen mínimo para considerar que hablas (sube si lo activa el ruido, baja si no te oye)
 VOZ_MAX_SEG = 6            # celular: frases de más de estos segundos se descartan sin enviarlas (no son órdenes)
 VOZ_MOVIL = True           # Jarvis Móvil (jarvis_movil.py): escucha por voz «Jarvis, ...» y contesta hablando (necesita Termux:API). False = solo Telegram
 ADB_RUTA = ""            # ruta de adb.exe si no lo encuentra solo (celular Android, tools_celular.py)
