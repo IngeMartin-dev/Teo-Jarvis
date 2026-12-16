@@ -120,6 +120,12 @@ def _atender(texto, responder, decir, avisar):
                                    "solo_clave": f"solo «{config.NOMBRE_MOVIL}»", "comando": "orden"}[accion])
     if accion == "ignorar":
         return
+    if accion == "comando":
+        resto = comando or ""
+        while (m := _wake().match(resto)):                       # «Martín, Martín»: solo te llamaron
+            resto = resto[m.end():]
+        if not resto.strip(" ,.;:!¡¿?"):
+            accion = "solo_clave"
     voice.desarmar()
     if accion == "fin":
         decir("Aquí estaré cuando me necesites.")
@@ -141,7 +147,11 @@ def bucle_continuo(responder, parar, audio, transcribir, decir=hablar, avisar=pr
 
     def trabajar(pcm):
         try:
-            _atender(transcribir(pcm, config.NOMBRE_MOVIL), responder, decir, avisar)
+            texto = transcribir(pcm, config.NOMBRE_MOVIL)
+            if not _limpio(texto):
+                motivo = getattr(mic, "ultimo", {}).get("error") or "no distinguí palabras (parecía ruido)"
+                avisar(f"[mic] sin texto: {motivo}.")
+            _atender(texto, responder, decir, avisar)
         except Exception as e:
             avisar(f"[mic] error: {type(e).__name__}")
         finally:
@@ -149,15 +159,23 @@ def bucle_continuo(responder, parar, audio, transcribir, decir=hablar, avisar=pr
                 time.sleep(0.6)                 # deja pasar el eco de su propia voz
             ocupado.clear()
 
+    estado_seg, ultimo_estado = float(getattr(config, "VOZ_ESTADO_SEG", 20)), time.time()
     for frame in audio:
         if parar.is_set():
             break
+        if estado_seg and time.time() - ultimo_estado >= estado_seg:
+            ultimo_estado = time.time()
+            pico, umbral = seg.nivel_max, max(seg.umbral_min, seg.floor * seg.factor)
+            seg.nivel_max = 0.0
+            avisar(f"[mic] escuchando · volumen máximo {pico:.0f} (para detectar voz debe pasar de {umbral:.0f})"
+                   + (" · si hablaste y no llega, acerca el celular o baja VOZ_UMBRAL en config_local.py" if 0 < pico < umbral * 0.8 else ""))
         if ocupado.is_set():
             seg.reiniciar()
             continue
         pcm = seg.feed(frame)
         if pcm is None:
             continue
+        avisar(f"[mic] oí una frase de {len(pcm) / (mic.RATE * 2):.1f} s, transcribiendo…")
         if not limite.permite():
             avisar("[mic] demasiadas frases por minuto; espero un momento para cuidar el cupo gratis.")
             continue

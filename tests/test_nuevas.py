@@ -1752,6 +1752,33 @@ class TestJarvisMovil(unittest.TestCase):
         self.assertFalse(voice.armado())                         # se usa una sola vez
         voice.desarmar()
 
+    def test_martin_martin_es_solo_la_palabra_clave(self):
+        voice.desarmar()
+        oidas, dichas = [], []
+        escucha_movil._atender("Martín, Martín", lambda c: oidas.append(c) or "ok", dichas.append, lambda *_: None)
+        self.assertEqual(oidas, [])
+        self.assertEqual(dichas, ["Dime."])
+        voice.desarmar()
+
+    def test_el_filtro_de_whisper_no_pierde_frases_cortas(self):
+        import microfono_movil as mic
+        corta = {"segments": [{"text": " Martín.", "no_speech_prob": 0.5, "avg_logprob": -1.2, "compression_ratio": 0.8}]}
+        self.assertEqual(mic._habla_real(corta), "Martín.")              # poca confianza pero no es silencio: se conserva
+        silencio = {"segments": [{"text": " Gracias.", "no_speech_prob": 0.95, "avg_logprob": -1.5, "compression_ratio": 1.0}]}
+        self.assertEqual(mic._habla_real(silencio), "")
+
+    def test_avisa_en_la_terminal_cuando_no_entiende_o_falla(self):
+        import microfono_movil as mic
+        avisos = []
+        pcm = b"\x00\x10" * 16000
+        mic.ultimo["error"] = "sin cupo de audio en Groq por ahora"
+        seg = mic.Segmentador(umbral_min=50)
+        frames = [b"\x00\x40" * 1600] * 8 + [b"\x00\x00" * 1600] * 8
+        escucha_movil.bucle_continuo(lambda c: "ok", threading.Event(), iter(frames), lambda p, n: "", decir=lambda t: None,
+                                     avisar=avisos.append, hilos=False)
+        self.assertTrue(any("oí una frase" in a for a in avisos), avisos)
+        self.assertTrue(any("sin texto: sin cupo de audio" in a for a in avisos), avisos)
+
     def test_error_del_modelo_dice_el_motivo(self):
         jarvis_movil._agotado.clear()
         r429 = mock.Mock(status_code=429); r429.json.return_value = {"error": {"message": "Rate limit reached"}}
@@ -2130,7 +2157,7 @@ class TestCelular(unittest.TestCase):
 
     def test_whisper_no_inventa_con_ruido(self):
         import microfono_movil as mic
-        ruido = {"segments": [{"text": " Martín, llama a mamá.", "no_speech_prob": 0.9, "avg_logprob": -0.3, "compression_ratio": 1.0}]}
+        ruido = {"segments": [{"text": " Martín, llama a mamá.", "no_speech_prob": 0.95, "avg_logprob": -0.3, "compression_ratio": 1.0}]}
         voz = {"segments": [{"text": " Martín, abre YouTube.", "no_speech_prob": 0.05, "avg_logprob": -0.2, "compression_ratio": 1.1}]}
         self.assertEqual(mic._habla_real(ruido), "")
         self.assertEqual(mic._habla_real(voz), "Martín, abre YouTube.")

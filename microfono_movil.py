@@ -32,13 +32,14 @@ def rms(frame: bytes) -> float:
 class Segmentador:
     """Corta el audio continuo en frases: empieza cuando sube el volumen sobre el ruido de fondo y termina tras un silencio."""
 
-    def __init__(self, umbral_min=None, silencio_fin_ms=None, max_ms=None, min_ms=400, preroll_ms=500, factor=2.5):
-        self.umbral_min = umbral_min if umbral_min is not None else getattr(config, "VOZ_UMBRAL", 350)
+    def __init__(self, umbral_min=None, silencio_fin_ms=None, max_ms=None, min_ms=300, preroll_ms=500, factor=2.0):
+        self.umbral_min = umbral_min if umbral_min is not None else getattr(config, "VOZ_UMBRAL", 150)
         self.max_ms = max_ms if max_ms is not None else int(getattr(config, "VOZ_MAX_SEG", 8) * 1000)
         silencio_fin_ms = silencio_fin_ms or int(getattr(config, "VOZ_SILENCIO_MS", 550))   # tras ese silencio, la frase se da por terminada
         self.silencio_fin_ms, self.min_ms, self.factor = silencio_fin_ms, min_ms, factor
         self.preroll = deque(maxlen=max(1, preroll_ms // FRAME_MS))
-        self.floor = 150.0                      # ruido de fondo estimado; se ajusta solo
+        self.floor = 80.0                       # ruido de fondo estimado; se ajusta solo
+        self.nivel_max = 0.0                    # volumen más alto desde la última vez que se leyó (para el aviso de estado)
         self.reiniciar()
 
     def reiniciar(self):
@@ -52,6 +53,7 @@ class Segmentador:
     def feed(self, frame: bytes):
         """Recibe 100 ms de audio. Devuelve los bytes de una frase completa, o None."""
         nivel = rms(frame)
+        self.nivel_max = max(self.nivel_max, nivel)
         voz = nivel >= max(self.umbral_min, self.floor * self.factor)
         if not self.en_voz:
             if voz:
@@ -113,10 +115,15 @@ def _habla_real(r: dict) -> str:
     """Texto de la respuesta verbose_json de Whisper sin los trozos que parecen ruido (Whisper inventa frases con ruido o silencio)."""
     partes = []
     for seg in r.get("segments") or []:
-        if seg.get("no_speech_prob", 0) > 0.5 or seg.get("avg_logprob", 0) < -1.0 or seg.get("compression_ratio", 0) > 2.4:
+        # Criterio de Whisper: silencio = (probabilidad de silencio alta Y poca confianza), o texto repetitivo. Antes se descartaba con
+        # solo una de las dos y se perdían frases cortas como «Martín».
+        if seg.get("no_speech_prob", 0) > 0.9 or (seg.get("no_speech_prob", 0) > 0.7 and seg.get("avg_logprob", 0) < -0.8) or seg.get("compression_ratio", 0) > 2.4:
             continue
         partes.append(seg.get("text", ""))
     return " ".join(p.strip() for p in partes).strip()
+
+
+ultimo = {"error": ""}      # por qué la última transcripción no dio texto ('' = fue solo que no había voz)
 
 
 def transcribir(pcm: bytes, nombre: str = "Martín") -> str:
@@ -127,10 +134,14 @@ def transcribir(pcm: bytes, nombre: str = "Martín") -> str:
                           data={"model": "whisper-large-v3-turbo", "language": "es", "response_format": "verbose_json",
                                 "temperature": "0"},
                           files={"file": ("voz.wav", a_wav(pcm), "audio/wav")})
+        ultimo["error"] = ""
         if r.status_code != 200:
+            ultimo["error"] = {401: "la clave de Groq no sirve (revisa GROQ_API_KEY)", 429: "sin cupo de audio en Groq por ahora"}.get(
+                r.status_code, f"Groq respondió {r.status_code}")
             return ""
         return _habla_real(r.json())
-    except Exception:
+    except Exception as e:
+        ultimo["error"] = "sin conexión con Groq" if isinstance(e, requests.RequestException) else f"error ({type(e).__name__})"
         return ""
 
 
