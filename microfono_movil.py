@@ -6,7 +6,7 @@ fragmento; cuando te callas (0,8 s), lo manda a transcribir con Whisper de Groq 
 Sin pitidos y sin cortar palabras. Privacidad: lo que se oiga como voz de menos de 8 s se manda a Groq para saber si
 empieza con la palabra clave; los fragmentos largos (conversaciones) se descartan SIN enviarlos.
 """
-import array, collections, io, math, subprocess, threading, time, wave
+import array, collections, io, math, os, re, subprocess, tempfile, threading, time, wave
 from collections import deque
 
 import requests
@@ -181,6 +181,62 @@ def transcribir(pcm: bytes, nombre: str = "Martín") -> str:
     except Exception as e:
         ultimo["error"] = "sin conexión con Groq" if isinstance(e, requests.RequestException) else f"error ({type(e).__name__})"
         return ""
+
+
+def _binario_whisper() -> str:
+    """Ruta del ejecutable de whisper.cpp (whisper-cli, o main en versiones viejas) y su modelo, o '' si no está instalado."""
+    base = os.path.expanduser(getattr(config, "WHISPER_RUTA", "~/whisper.cpp"))
+    for rel in ("build/bin/whisper-cli", "build/bin/main", "main"):
+        ruta = os.path.join(base, rel)
+        if os.path.isfile(ruta):
+            return ruta
+    return ""
+
+
+def _modelo_whisper() -> str:
+    base = os.path.expanduser(getattr(config, "WHISPER_RUTA", "~/whisper.cpp"))
+    ruta = os.path.join(base, "models", getattr(config, "WHISPER_MODELO", "ggml-base.bin"))
+    return ruta if os.path.isfile(ruta) else ""
+
+
+def whisper_local_listo() -> bool:
+    return bool(_binario_whisper() and _modelo_whisper())
+
+
+_RUIDO_LOCAL = re.compile(r"\[[^\]]*\]|\([^)]*\)|♪+|(?i:subt[ií]tulos?[^.]*|gracias por ver[^.]*|amara\.org[^.]*)")
+
+
+def transcribir_local(pcm: bytes, nombre: str = "Martín", run=subprocess.run) -> str:
+    """Transcribe en el propio celular con whisper.cpp (sin internet, sin cupo, sin pitidos). '' si falla o no era voz."""
+    binario, modelo = _binario_whisper(), _modelo_whisper()
+    if not binario or not modelo:
+        ultimo["error"] = "whisper.cpp no está instalado (ejecuta movil/instalar_whisper.sh)"
+        return ""
+    ruta = ""
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
+            f.write(a_wav(pcm))
+            ruta = f.name
+        r = run([binario, "-m", modelo, "-f", ruta, "-l", "es", "-nt", "-np", "-t", str(getattr(config, "WHISPER_HILOS", 4))],
+                capture_output=True, text=True, timeout=getattr(config, "WHISPER_TIMEOUT", 25))
+        ultimo["error"] = ""
+        if r.returncode != 0:
+            ultimo["error"] = f"whisper.cpp falló (código {r.returncode})"
+            return ""
+        texto = _RUIDO_LOCAL.sub(" ", r.stdout or "")
+        return " ".join(texto.split())
+    except subprocess.TimeoutExpired:
+        ultimo["error"] = "whisper.cpp tardó demasiado (usa un modelo más pequeño: ggml-tiny.bin)"
+        return ""
+    except Exception as e:
+        ultimo["error"] = f"error ({type(e).__name__})"
+        return ""
+    finally:
+        if ruta:
+            try:
+                os.remove(ruta)
+            except OSError:
+                pass
 
 
 def preparar(run=subprocess.run, espera=time.sleep):

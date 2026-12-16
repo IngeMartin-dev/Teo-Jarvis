@@ -342,7 +342,12 @@ def main():
     if getattr(config, "VOZ_MOVIL", True):
         import escucha_movil
         motor, fuente = escucha_movil.elegir_motor()
-        if motor == "continuo":
+        if motor == "local":
+            import microfono_movil as mic
+            threading.Thread(target=lambda: escucha_movil.bucle_continuo(jarvis.responder, parar, mic.frames(parar, fuente), mic.transcribir_local, local=True),
+                             daemon=True, name="escucha-movil").start()
+            print(f"Escucha por voz activa (sin pitidos, transcribe en el celular, sin gastar cupo): di «{config.NOMBRE_MOVIL}, ...».", flush=True)
+        elif motor == "continuo":
             import microfono_movil as mic
             threading.Thread(target=lambda: escucha_movil.bucle_continuo(jarvis.responder, parar, mic.frames(parar, fuente), mic.transcribir),
                              daemon=True, name="escucha-movil").start()

@@ -123,7 +123,7 @@ def bucle(responder, parar, escuchar=escuchar_una_vez, decir=hablar, avisar=prin
         _atender(texto, responder, decir, avisar)          # sin «Martín» se descarta aquí mismo, sin gastar nada de IA
 
 
-def bucle_continuo(responder, parar, audio, transcribir, decir=hablar, avisar=print, hilos=True):
+def bucle_continuo(responder, parar, audio, transcribir, decir=hablar, avisar=print, hilos=True, local=False):
     """Micrófono abierto sin pitidos: `audio` entrega trozos de 100 ms; cuando hay una frase corta la transcribe y,
     si empieza con la palabra clave, la ejecuta. Mientras Jarvis procesa y habla no escucha (para no oírse a sí mismo)."""
     import microfono_movil as mic
@@ -166,6 +166,14 @@ def bucle_continuo(responder, parar, audio, transcribir, decir=hablar, avisar=pr
         if pcm is None:
             continue
         segundos = len(pcm) / (mic.RATE * 2)
+        if local:                                              # transcribe en el celular: no gasta cupo, sin límites de ritmo
+            avisar(f"[mic] oí una frase de {segundos:.1f} s, transcribiendo en el celular…")
+            ocupado.set()
+            if hilos:
+                threading.Thread(target=trabajar, args=(pcm,), daemon=True).start()
+            else:
+                trabajar(pcm)
+            continue
         pausa = getattr(mic, "ultimo", {}).get("pausa_hasta", 0)
         if pausa > time.time():
             avisar_poco("pausa", f"[mic] Groq no tiene cupo de audio ahora; dejo de transcribir {int((pausa - time.time()) / 60) + 1} min para no gastar más.")
@@ -189,6 +197,16 @@ def elegir_motor(avisar=print):
     motor = getattr(config, "VOZ_MOTOR", "auto")
     if motor == "android":
         return "android", None
+    if motor in ("local", "auto"):
+        import microfono_movil as mic
+        if mic.whisper_local_listo():
+            fuente, motivo = mic.preparar()
+            if fuente:
+                return "local", fuente
+            avisar(f"{motivo} Pruebo otro motor.")
+        elif motor == "local":
+            avisar("Falta whisper.cpp para el motor «local»: ejecuta  bash ~/Teo-Jarvis/movil/instalar_whisper.sh . Uso el reconocedor de Android (con pitido).")
+            return "android", None
     if not config.GROQ_API_KEY:
         avisar("El micrófono sin pitidos necesita GROQ_API_KEY en .env; uso el reconocedor de Android (con pitido).")
         return "android", None

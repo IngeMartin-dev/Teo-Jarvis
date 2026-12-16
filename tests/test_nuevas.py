@@ -3079,3 +3079,49 @@ class TestCanalRemoto(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
+
+class TestWhisperLocal(unittest.TestCase):
+    def test_transcribir_local_limpia_ruido_y_borra_wav(self):
+        import microfono_movil as mic
+        vistos = []
+
+        def falso(cmd, **kw):
+            vistos.append(cmd[cmd.index("-f") + 1])
+            return types.SimpleNamespace(returncode=0, stdout=" [BLANK_AUDIO]\n Martín,  qué hora es (música)\n")
+        with mock.patch.object(mic, "_binario_whisper", return_value="/x/whisper-cli"), mock.patch.object(mic, "_modelo_whisper", return_value="/x/m.bin"):
+            self.assertEqual(mic.transcribir_local(b"\0" * 3200, run=falso), "Martín, qué hora es")
+        self.assertFalse(os.path.exists(vistos[0]))
+
+    def test_transcribir_local_sin_instalar_y_con_fallo(self):
+        import microfono_movil as mic
+        with mock.patch.object(mic, "_binario_whisper", return_value=""):
+            self.assertEqual(mic.transcribir_local(b"\0" * 3200), "")
+            self.assertIn("instalar_whisper", mic.ultimo["error"])
+        with mock.patch.object(mic, "_binario_whisper", return_value="/x"), mock.patch.object(mic, "_modelo_whisper", return_value="/m"):
+            self.assertEqual(mic.transcribir_local(b"\0" * 3200, run=lambda *a, **k: types.SimpleNamespace(returncode=1, stdout="")), "")
+
+    def test_motor_local_elegido_si_esta_instalado(self):
+        import microfono_movil as mic
+        with mock.patch.object(config, "VOZ_MOTOR", "local"), mock.patch.object(mic, "whisper_local_listo", return_value=True), \
+                mock.patch.object(mic, "preparar", return_value=("src", "")):
+            self.assertEqual(escucha_movil.elegir_motor(lambda *_: None), ("local", "src"))
+        with mock.patch.object(config, "VOZ_MOTOR", "local"), mock.patch.object(mic, "whisper_local_listo", return_value=False):
+            self.assertEqual(escucha_movil.elegir_motor(lambda *_: None)[0], "android")
+
+    def test_bucle_local_no_usa_cupo_y_solo_responde_a_martin(self):
+        import microfono_movil as mic
+        dichos, resp = [], []
+        audio = [b"x"] * 3
+
+        class Seg(mic.Segmentador):
+            n = 0
+
+            def feed(self, frame):
+                Seg.n += 1
+                return b"\0" * 32000 if Seg.n in (1, 2) else None
+        textos = iter(["qué rico el almuerzo", "Martín, qué hora es"])
+        with mock.patch.object(mic, "Segmentador", Seg):
+            escucha_movil.bucle_continuo(lambda t: resp.append(t) or "listo", threading.Event(), iter(audio), lambda pcm, n: next(textos),
+                                         decir=dichos.append, avisar=lambda *_: None, hilos=False, local=True)
+        self.assertEqual(len(resp), 1)
+        self.assertIn("hora", resp[0])

@@ -167,7 +167,11 @@ VOZ_PRESUPUESTO_HORA = 600     # celular: máximo de segundos de audio por hora 
 VOZ_PRESUPUESTO_DIA = 3600     # celular: máximo de segundos de audio por día
 VOZ_SILENCIO_MS = 550          # celular: silencio que cierra una frase (menos = responde antes; más = no te corta al respirar)
 MOVIL_MODELOS_RAPIDOS = True   # celular: prueba primero los modelos pequeños de Groq (20b, 8b…), que responden en menos de 1 s
-VOZ_MOTOR = "android"      # celular: "android" = reconocedor de Android (gratis, sin gastar cupo de Groq; hace un pitido al empezar a escuchar), "continuo" = micrófono sin pitidos pero transcribe con Groq (gasta cupo), "auto" = continuo si se puede
+VOZ_MOTOR = "android"      # celular: "local" = whisper.cpp en el propio celular (sin pitido y sin gastar cupo; instala con movil/instalar_whisper.sh); "android" = reconocedor de Android (gratis, sin gastar cupo de Groq; hace un pitido al empezar a escuchar), "continuo" = micrófono sin pitidos pero transcribe con Groq (gasta cupo), "auto" = continuo si se puede
+WHISPER_RUTA = "~/whisper.cpp"   # celular: carpeta donde instalar_whisper.sh dejó whisper.cpp
+WHISPER_MODELO = "ggml-base.bin" # celular: modelo local (ggml-tiny.bin = más rápido, ggml-small.bin = más preciso)
+WHISPER_HILOS = 4
+WHISPER_TIMEOUT = 25
 VOZ_UMBRAL = 500           # celular: volumen mínimo para considerar que hablas (sube si lo activa el ruido, baja si no te oye)
 VOZ_MAX_SEG = 6            # celular: frases de más de estos segundos se descartan sin enviarlas (no son órdenes)
 VOZ_MOVIL = True           # Jarvis Móvil (jarvis_movil.py): escucha por voz «Jarvis, ...» y contesta hablando (necesita Termux:API). False = solo Telegram
