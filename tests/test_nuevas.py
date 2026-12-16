@@ -3184,7 +3184,7 @@ class TestCanalRemotoAcuse(unittest.TestCase):
 
     def test_con_acuse_y_sin_resultado_avisa_que_se_esta_ejecutando(self):
         import canal_remoto as c, json as _j
-        enviados, reloj = [], [1000.0]
+        enviados, reloj = [], [time.time()]
 
         def publicar(o):
             enviados.append(o)
