@@ -18,3 +18,4 @@ pycaw; sys_platform == 'win32'
 soundcard
 numpy
 ddgs
+discord.py

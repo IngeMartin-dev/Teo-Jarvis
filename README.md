@@ -165,6 +165,22 @@ Los destinos de Discord van en su **propio archivo, `discord.json`** (junto al c
 - **Confirmación:** Discord, WhatsApp y correo se envían sin preguntar (los dos últimos se pueden volver a poner con `CONFIRMAR_ENVIOS`).
 - Opciones en `config_local.py`: `PERMISOS = {"discord": False}` lo apaga; `DISCORD_VERIFICAR_TITULO = False` desactiva la comprobación del título (solo si tu Discord no muestra el nombre del chat en la ventana).
 
+## Hablarle a Jarvis desde Discord
+Escribes «Jarvis, abre Chrome» (o «jarvis …») en un canal de tu servidor o por mensaje directo al bot, y Jarvis lo hace en tu PC y te responde ahí. El mensaje **tiene que empezar** con «Jarvis». El PC debe estar prendido y con Jarvis abierto.
+
+1. Entra a <https://discord.com/developers/applications> → **New Application** → ponle «Jarvis».
+2. En **Bot**: activa **Message Content Intent**, guarda, y con **Reset Token** copia el token.
+3. En **OAuth2 → URL Generator**: marca `bot` y los permisos *View Channels*, *Send Messages* y *Read Message History*. Abre la URL e invita el bot a tu servidor.
+4. Copia tu ID: Discord → Ajustes → Avanzado → activa **Modo desarrollador**; luego clic derecho en tu nombre → **Copiar ID de usuario**.
+5. En tu `.env`:
+```
+DISCORD_BOT_TOKEN=el_token_del_bot
+DISCORD_USUARIOS=tu_id
+```
+6. `pip install -r requirements.txt` y reinicia Jarvis.
+
+**Seguridad:** solo obedece a los ID de `DISCORD_USUARIOS`; a los demás los ignora. El token es secreto: no lo compartas ni lo subas. En un canal, la respuesta la ve todo el que vea ese canal (correos, chats…), así que para cosas privadas usa el mensaje directo.
+
 ## Contactos (`contactos.json`)
 Para no tener que decir números ni correos, Jarvis busca a las personas en `contactos.json` (junto al código). Si no existe, lo crea la primera vez copiando `contactos.example.json`. Git **lo ignora** porque tiene datos personales.
 ```json
