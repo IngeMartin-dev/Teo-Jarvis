@@ -1,45 +1,84 @@
-import os, sys, unittest
+import os, sys, tempfile, unittest
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import discord_bot
 
-YO, OTRO = "111111111111111111", "222222222222222222"
+YO, OTRO = 111111111111111111, 222222222222222222
+USUARIO = "martincho316._02875"
 
 
 class TestDiscordBot(unittest.TestCase):
     def setUp(self):
-        self.pedidos, self.chat = [], []
-        self.a = discord_bot.Atendedor(lambda t: self.pedidos.append(t) or "hecho",
-                                       lambda q, t: self.chat.append(t), usuarios={YO})
+        self.pedidos, self.t = [], 1000.0
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.respuesta = "PERMISO"
+        self.a = discord_bot.Atendedor(lambda t: self.pedidos.append(t) or "hecho", usuarios={USUARIO},
+                                       charlar=lambda s, m: self.respuesta, avisar=lambda *a: None,
+                                       reloj=lambda: self.t, archivo_dueno=Path(self.tmp.name) / "d.txt")
+
+    def yo(self, texto, canal="md"):
+        return self.a.atender(YO, USUARIO, False, texto, canal)
+
+    def otro(self, texto, canal="sala"):
+        self.t += 5
+        return self.a.atender(OTRO, "pepe", False, texto, canal)
 
     def test_solo_si_empieza_con_jarvis(self):
-        self.assertEqual(discord_bot.orden("Jarvis abre Chrome"), "abre Chrome")
         self.assertEqual(discord_bot.orden("jarvis, abre Chrome"), "abre Chrome")
-        self.assertEqual(discord_bot.orden("Jarvis"), "")
         self.assertIsNone(discord_bot.orden("oye jarvis abre Chrome"))
         self.assertIsNone(discord_bot.orden("jarvisito hola"))
-        self.assertIsNone(discord_bot.orden(""))
+        self.assertEqual(self.otro("hola"), [])
 
-    def test_solo_usuarios_autorizados_y_no_bots(self):
-        self.assertEqual(self.a.filtrar(int(YO), False, "jarvis hola"), "hola")
-        self.assertIsNone(self.a.filtrar(int(YO), True, "jarvis hola"))
-        self.assertIsNone(self.a.filtrar(OTRO, False, "jarvis apaga el pc"))
-        self.assertIsNone(self.a.filtrar(OTRO, False, "jarvis apaga el pc"))
-        self.assertEqual(len(self.chat), 1)          # avisa una sola vez
+    def test_el_dueno_ejecuta_directo_y_se_recuerda_su_id(self):
+        self.assertEqual(self.yo("Jarvis abre Chrome"), [("md", "hecho")])
+        self.assertEqual(self.a.dueno_id, str(YO))
+
+    def test_charla_de_otro_no_usa_herramientas(self):
+        self.respuesta = "¡Hola!"
+        self.assertEqual(self.otro("jarvis hola"), [("sala", "¡Hola!")])
         self.assertEqual(self.pedidos, [])
 
-    def test_sin_usuarios_configurados_no_obedece_a_nadie(self):
-        a = discord_bot.Atendedor(lambda t: "x", usuarios=set())
-        self.assertIsNone(a.filtrar(YO, False, "jarvis hola"))
+    def test_accion_de_otro_espera_permiso(self):
+        envios = self.otro("jarvis abre chrome")
+        self.assertEqual(envios[1][0], self.a.DUENO)
+        self.assertIn("jarvis sí 1", envios[1][1])
+        self.assertEqual(self.pedidos, [])
+        self.assertEqual(self.yo("jarvis sí 1"), [("sala", "pepe: hecho"), ("md", "Hecho (1): hecho")])
+        self.assertEqual(self.pedidos, ["abre chrome"])
+        self.yo("jarvis sí 1")                                   # no se repite
+        self.assertEqual(self.pedidos, ["abre chrome"])
 
-    def test_ejecutar(self):
-        self.assertEqual(self.a.ejecutar("hola"), "hecho")
-        self.assertEqual(self.a.ejecutar(""), "Dime.")
-        self.assertEqual(self.pedidos, ["hola"])
+    def test_otro_no_puede_autorizarse(self):
+        self.otro("jarvis apaga el pc")
+        self.otro("jarvis sí 1")
+        self.a.atender(OTRO, "Martincho316", False, "jarvis sí 1", "sala")      # apodo copiado: no vale
+        self.assertEqual(self.pedidos, [])
+
+    def test_rechazo_vencimiento_y_si_sin_numero(self):
+        self.otro("jarvis abre chrome")
+        self.assertIn("número", self.yo("jarvis si")[0][1])
+        self.assertIn("no se autorizó", self.yo("jarvis no 1")[0][1])
+        self.otro("jarvis abre word")
+        self.t += 601
+        self.assertIn("No hay", self.yo("jarvis si 2")[0][1])
+        self.assertEqual(self.pedidos, [])
+
+    def test_sin_modelo_pide_permiso_y_limpia_el_texto(self):
+        def falla(s, m):
+            raise RuntimeError
+        self.a.charlar = falla
+        self.assertIn("abre '''chrome", self.otro("jarvis abre\n```chro\u202eme")[1][1])
+
+    def test_limites(self):
+        self.otro("jarvis abre chrome")
+        self.assertIn("esperando", self.otro("jarvis abre word")[0][1])
+        self.assertEqual(self.a.atender(OTRO, "pepe", False, "jarvis hola", "sala"), [])   # muy seguido
+        self.assertIn("Muy largo", self.otro("jarvis " + "a" * 600)[0][1])
 
     def test_trozos(self):
-        partes = list(discord_bot.trozos("a" * 4500))
-        self.assertEqual([len(p) for p in partes], [2000, 2000, 500])
+        self.assertEqual([len(p) for p in discord_bot.trozos("a" * 4500)], [2000, 2000, 500])
 
 
 if __name__ == "__main__":

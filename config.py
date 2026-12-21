@@ -150,7 +150,7 @@ TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")    # Telegram: bot de @
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 # Jarvis responde en Discord a los mensajes que empiecen con «Jarvis» (discord_bot.py)
 DISCORD_BOT_TOKEN = os.getenv("DISCORD_BOT_TOKEN", "")
-DISCORD_USUARIOS = os.getenv("DISCORD_USUARIOS", "")      # ID de quienes pueden darle órdenes, separados por comas
+DISCORD_USUARIOS = os.getenv("DISCORD_USUARIOS", "") or "martincho316._02875"   # dueño(s): usuario o ID; los demás necesitan tu permiso
 # Control del PC desde el celular («Martín, en el computador…»): misma clave secreta (24+ caracteres) en el .env del PC y del celular
 PC_REMOTO_CLAVE = os.getenv("PC_REMOTO_CLAVE", "")
 PC_REMOTO_SERVIDOR = os.getenv("PC_REMOTO_SERVIDOR", "https://ntfy.sh")
