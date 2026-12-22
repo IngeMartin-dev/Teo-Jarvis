@@ -3199,3 +3199,42 @@ class TestCanalRemotoAcuse(unittest.TestCase):
                 mock.patch.object(c.time, "time", side_effect=lambda: reloj[0]):
             r = c.enviar_orden("abre Claude", dormir=dormir)
         self.assertTrue(r.startswith("La orden ya llegó al PC"), r)
+
+
+class VozModernaTests(unittest.TestCase):
+    def setUp(self):
+        voice._moderna_ok.clear()
+
+    def _clasicas(self, nombres):
+        class V:
+            def __init__(s, n): s.name, s.id = n, n
+        class Motor:
+            def getProperty(s, k): return [V(n) for n in nombres]
+        return types.SimpleNamespace(init=lambda: Motor())
+
+    def test_usa_moderna_si_no_es_clasica(self):
+        import voz_moderna
+        with mock.patch.object(voice, "pyttsx3", self._clasicas(["Microsoft Helena Desktop"]), create=True), \
+                mock.patch.object(voice.config, "VOICE_NAME", "Raúl"), \
+                mock.patch.object(voz_moderna, "voces", lambda: ["Microsoft Raul"]):
+            self.assertTrue(voice._usar_moderna())
+
+    def test_clasica_gana(self):
+        import voz_moderna
+        with mock.patch.object(voice, "pyttsx3", self._clasicas(["Microsoft Helena Desktop"]), create=True), \
+                mock.patch.object(voice.config, "VOICE_NAME", "Helena"), \
+                mock.patch.object(voz_moderna, "voces", lambda: ["Microsoft Helena"]):
+            self.assertFalse(voice._usar_moderna())
+
+    def test_si_falla_cae_a_clasica(self):
+        import voz_moderna
+        with mock.patch.object(voice, "pyttsx3", self._clasicas(["Microsoft Helena Desktop"]), create=True), \
+                mock.patch.object(voice.config, "VOICE_NAME", "Raul"), \
+                mock.patch.object(voz_moderna, "voces", lambda: ["Microsoft Raul"]), \
+                mock.patch.object(voz_moderna, "sintetizar_wav", side_effect=RuntimeError("x")):
+            self.assertFalse(voice._wav_moderna("hola", "/tmp/x.wav"))
+
+    def test_velocidad(self):
+        import voz_moderna
+        self.assertEqual(voz_moderna.velocidad_desde(185), 1.0)
+        self.assertEqual(voz_moderna.velocidad_desde(1000), 2.0)

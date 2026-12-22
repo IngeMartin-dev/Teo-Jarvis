@@ -41,11 +41,12 @@ def hablar(texto: str):
     with _lock:
         set_estado("hablando")
         try:
-            motor = pyttsx3.init()
-            motor.setProperty("rate", config.VOICE_RATE)
-            _poner_voz(motor)
-            motor.say(texto)
-            motor.runAndWait()
+            if not _decir_moderna(texto):
+                motor = pyttsx3.init()
+                motor.setProperty("rate", config.VOICE_RATE)
+                _poner_voz(motor)
+                motor.say(texto)
+                motor.runAndWait()
         except Exception:
             pass
         time.sleep(0.4)  # deja que se apague el eco antes de volver a escuchar
@@ -178,7 +179,7 @@ def _poner_voz(motor):
             if quiero in _sin_tildes(v.name) or quiero in _sin_tildes(v.id):
                 motor.setProperty("voice", v.id)
                 return
-        if quiero not in _voz_avisada:                    # una sola vez: así se sabe por qué no suena la elegida
+        if quiero not in _voz_avisada and not _usar_moderna():                    # una sola vez: así se sabe por qué no suena la elegida
             _voz_avisada.add(quiero)
             aviso = f"VOICE_NAME={config.VOICE_NAME!r} no está entre las voces que ve Jarvis: " + "; ".join(v.name for v in voces)
             _log(aviso)
@@ -189,12 +190,76 @@ def _poner_voz(motor):
             return
 
 
+_moderna_ok = {}   # VOICE_NAME -> True/False: ¿hay que usar el sintetizador moderno de Windows para esa voz?
+
+
+def _usar_moderna() -> bool:
+    """True si VOICE_NAME no es una voz clásica (SAPI5) pero sí una voz moderna de Windows (p. ej. Raul)."""
+    nombre = (getattr(config, "VOICE_NAME", "") or "").strip()
+    if not nombre:
+        return False
+    if nombre not in _moderna_ok:
+        quiero, ok = _sin_tildes(nombre), False
+        try:
+            clasicas = pyttsx3.init().getProperty("voices")
+            if not any(quiero in _sin_tildes(v.name) or quiero in _sin_tildes(v.id) for v in clasicas):
+                import voz_moderna
+                ok = voz_moderna.tiene(nombre)
+                if ok:
+                    _log(f"uso la voz moderna de Windows «{nombre}»")
+                    print(f"[voz] Usando la voz moderna de Windows «{nombre}».", flush=True)
+                elif voz_moderna.voces():
+                    pass   # el aviso de _poner_voz ya dice qué voces hay
+                else:
+                    print("[voz] Para usar voces modernas de Windows (Raul...) instala:  pip install winrt-runtime "
+                          "winrt-Windows.Foundation winrt-Windows.Media.SpeechSynthesis winrt-Windows.Storage.Streams", flush=True)
+        except Exception as e:
+            _log(f"voz moderna no disponible: {type(e).__name__}: {e}")
+        _moderna_ok[nombre] = ok
+    return _moderna_ok[nombre]
+
+
+def _wav_moderna(texto: str, ruta) -> bool:
+    """Genera el WAV con la voz moderna si toca; False si no toca o si falla (entonces se usa la clásica)."""
+    if not _usar_moderna():
+        return False
+    try:
+        import voz_moderna
+        voz_moderna.sintetizar_wav(texto, ruta, config.VOICE_NAME, config.VOICE_RATE)
+        return True
+    except Exception as e:
+        _log(f"voz moderna falló, uso la clásica: {type(e).__name__}: {e}")
+        return False
+
+
+def _decir_moderna(texto: str) -> bool:
+    """Dice `texto` por los parlantes con la voz moderna si toca; False si no toca o falla."""
+    if not _usar_moderna():
+        return False
+    ruta = Path(tempfile.gettempdir()) / "jarvis_voz_moderna.wav"
+    try:
+        if not _wav_moderna(texto, ruta):
+            return False
+        import winsound
+        winsound.PlaySound(str(ruta), winsound.SND_FILENAME)
+        return True
+    except Exception as e:
+        _log(f"no pude reproducir la voz moderna: {type(e).__name__}: {e}")
+        return False
+    finally:
+        try:
+            ruta.unlink()
+        except OSError:
+            pass
+
+
 def _sintetizar_wav(texto: str, ruta) -> tuple:
-    motor = pyttsx3.init()
-    motor.setProperty("rate", config.VOICE_RATE)
-    _poner_voz(motor)
-    motor.save_to_file(texto, str(ruta))
-    motor.runAndWait()
+    if not _wav_moderna(texto, ruta):
+        motor = pyttsx3.init()
+        motor.setProperty("rate", config.VOICE_RATE)
+        _poner_voz(motor)
+        motor.save_to_file(texto, str(ruta))
+        motor.runAndWait()
     with wave.open(str(ruta), "rb") as w:
         datos, canales, tasa, ancho = w.readframes(w.getnframes()), w.getnchannels(), w.getframerate(), w.getsampwidth()
     if ancho != 2:
@@ -263,11 +328,12 @@ def _hablar_forzado(texto: str):
     with _lock:
         set_estado("hablando")
         try:
-            motor = pyttsx3.init()
-            motor.setProperty("rate", config.VOICE_RATE)
-            _poner_voz(motor)
-            motor.say(texto)
-            motor.runAndWait()
+            if not _decir_moderna(texto):
+                motor = pyttsx3.init()
+                motor.setProperty("rate", config.VOICE_RATE)
+                _poner_voz(motor)
+                motor.say(texto)
+                motor.runAndWait()
         except Exception:
             pass
         time.sleep(0.4)

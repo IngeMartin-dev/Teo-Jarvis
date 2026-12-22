@@ -233,4 +233,4 @@ Para no tener que decir números ni correos, Jarvis busca a las personas en `con
 La voz es la de Windows (la usa Jarvis en el PC, en las llamadas de WhatsApp y en las de Discord).
 1. Mira cuáles tienes: `python voces.py` (con `python voces.py probar` las oyes una por una).
 2. En `config_local.py` pon parte del nombre de la que quieras, por ejemplo `VOICE_NAME = "Helena"`, y reinicia Jarvis. Con `VOICE_RATE` cambias la velocidad (185 es lo normal; más alto, más rápido).
-3. ¿Quieres más voces? En Windows: Configuración → Hora e idioma → Voz → **Agregar voces**. Las nuevas voces «naturales» de Windows 11 no funcionan con este motor; usa las clásicas (Sabina, Helena, Pablo, Raul…).
+3. ¿Quieres más voces? En Windows: Configuración → Hora e idioma → Voz → **Agregar voces**. Las voces «modernas» de Windows (por ejemplo **Raul**, que sale en Configuración pero no en `python voces.py`) las usa Jarvis con el sintetizador de Windows: ejecuta `pip install -r requirements.txt` (instala los paquetes `winrt-*`) y pon `VOICE_NAME = "Raul"`. `python voces.py` las muestra en una segunda lista. Si algo falla, Jarvis vuelve a la voz clásica y lo anota en la consola.
