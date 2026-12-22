@@ -43,10 +43,7 @@ def hablar(texto: str):
         try:
             motor = pyttsx3.init()
             motor.setProperty("rate", config.VOICE_RATE)
-            for v in motor.getProperty("voices"):
-                if "spanish" in v.name.lower() or "_es-" in v.id.lower():
-                    motor.setProperty("voice", v.id)
-                    break
+            _poner_voz(motor)
             motor.say(texto)
             motor.runAndWait()
         except Exception:
@@ -163,13 +160,26 @@ def _log(msg: str):
         pass
 
 
+def _poner_voz(motor):
+    """Elige la voz de Windows: la de config.VOICE_NAME (parte del nombre o del id, sin importar mayúsculas) si existe;
+    si no, la primera en español."""
+    voces = motor.getProperty("voices")
+    quiero = (getattr(config, "VOICE_NAME", "") or "").strip().lower()
+    if quiero:
+        for v in voces:
+            if quiero in v.name.lower() or quiero in v.id.lower():
+                motor.setProperty("voice", v.id)
+                return
+    for v in voces:
+        if "spanish" in v.name.lower() or "_es-" in v.id.lower():
+            motor.setProperty("voice", v.id)
+            return
+
+
 def _sintetizar_wav(texto: str, ruta) -> tuple:
     motor = pyttsx3.init()
     motor.setProperty("rate", config.VOICE_RATE)
-    for v in motor.getProperty("voices"):
-        if "spanish" in v.name.lower() or "_es-" in v.id.lower():
-            motor.setProperty("voice", v.id)
-            break
+    _poner_voz(motor)
     motor.save_to_file(texto, str(ruta))
     motor.runAndWait()
     with wave.open(str(ruta), "rb") as w:
@@ -242,10 +252,7 @@ def _hablar_forzado(texto: str):
         try:
             motor = pyttsx3.init()
             motor.setProperty("rate", config.VOICE_RATE)
-            for v in motor.getProperty("voices"):
-                if "spanish" in v.name.lower() or "_es-" in v.id.lower():
-                    motor.setProperty("voice", v.id)
-                    break
+            _poner_voz(motor)
             motor.say(texto)
             motor.runAndWait()
         except Exception:

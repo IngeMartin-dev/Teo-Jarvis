@@ -228,3 +228,9 @@ Para no tener que decir números ni correos, Jarvis busca a las personas en `con
 - **Importante:** en WhatsApp → Ajustes → Voz y video, el micrófono debe estar en **«Predeterminado»** (no fijo en CABLE Output ni en el JBL), porque WhatsApp sigue el predeterminado de Windows. Para no usarlo: `LLAMADA_CAMBIAR_MICROFONO = False`.
 - Cambiar el predeterminado usa una interfaz interna de Windows (la del panel de sonido). Si falla, Jarvis te lo dice en el chat y la causa queda en `~/.jarvis/llamadas.log` (líneas «micrófono predeterminado»).
 - **Si Jarvis no logra pulsar el botón de llamada:** di «Jarvis, aprende el botón de llamada», abre un chat, pon el mouse sobre el botón de llamada de voz y no lo muevas 6 segundos. Jarvis guarda su posición (vale mientras la ventana de WhatsApp tenga el mismo tamaño). O fíjala a mano en `config_local.py`: `LLAMADA_BOTON_LLAMAR_XY = (x, y)` (por defecto viene (1771, 71), la del PC del autor; pon `None` para desactivarla).
+
+## Cambiar la voz de Jarvis
+La voz es la de Windows (la usa Jarvis en el PC, en las llamadas de WhatsApp y en las de Discord).
+1. Mira cuáles tienes: `python voces.py` (con `python voces.py probar` las oyes una por una).
+2. En `config_local.py` pon parte del nombre de la que quieras, por ejemplo `VOICE_NAME = "Helena"`, y reinicia Jarvis. Con `VOICE_RATE` cambias la velocidad (185 es lo normal; más alto, más rápido).
+3. ¿Quieres más voces? En Windows: Configuración → Hora e idioma → Voz → **Agregar voces**. Las nuevas voces «naturales» de Windows 11 no funcionan con este motor; usa las clásicas (Sabina, Helena, Pablo, Raul…).

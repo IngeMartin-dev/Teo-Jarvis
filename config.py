@@ -63,6 +63,7 @@ CONVERSATION_TIMEOUT = 0
 LANG = "es-CO"
 VOICE_ENABLED = True
 VOICE_RATE = 185
+VOICE_NAME = ""      # voz de Windows: parte de su nombre (p. ej. "Sabina", "Helena", "Pablo"). Vacío = la primera en español. Ver cuáles tienes: python voces.py
 
 # --- Carpetas ---
 PROJECTS_DIR = HOME / "Proyectos"          # proyectos de código
