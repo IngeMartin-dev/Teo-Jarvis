@@ -30,7 +30,7 @@ def _espera_429(r) -> float:
 
 def _post_groq(url: str, headers: dict, msgs: list, herramientas: list, con_imagen: bool):
     """Una petición a Groq con esta política:
-    - 429  -> pasa al SIGUIENTE modelo de la lista, sin decir nada. Si todos dan 429, devuelve ese 429.
+    - 429 (o modelo sin términos aceptados) -> pasa al SIGUIENTE modelo de la lista, sin decir nada. Si todos dan 429, devuelve ese 429.
     - otros errores (400, etc.) -> NO cambia de modelo: se devuelve para que se muestre (los fallos 5xx y de red se reintentan
       hasta 3 veces con el mismo modelo)."""
     ultimo_429 = None
@@ -49,7 +49,11 @@ def _post_groq(url: str, headers: dict, msgs: list, herramientas: list, con_imag
                     raise
                 time.sleep(1.5)
                 continue
-            if r.status_code in (429, 404):   # 429: sin cupo; 404: el modelo ya no existe en Groq -> siguiente modelo
+            sin_terminos = r.status_code == 400 and "terms acceptance" in r.text.lower()   # modelo que el admin de la cuenta no ha aceptado
+            if sin_terminos and modelo not in _groq_agotado:
+                print(f"[groq] El modelo {modelo} pide aceptar sus términos en https://console.groq.com/playground?model={modelo.replace('/', '%2F')} "
+                      "; mientras tanto uso el siguiente.", flush=True)
+            if r.status_code in (429, 404) or sin_terminos:   # 429: sin cupo; 404: ya no existe; términos sin aceptar -> siguiente modelo
                 _groq_agotado[modelo] = time.time() + (_espera_429(r) if r.status_code == 429 else 3600.0)
                 ultimo_429 = r
                 break  # siguiente modelo

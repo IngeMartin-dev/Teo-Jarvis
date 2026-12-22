@@ -3238,3 +3238,23 @@ class VozModernaTests(unittest.TestCase):
         import voz_moderna
         self.assertEqual(voz_moderna.velocidad_desde(185), 1.0)
         self.assertEqual(voz_moderna.velocidad_desde(1000), 2.0)
+
+
+class GroqTerminosTests(unittest.TestCase):
+    def test_modelo_sin_terminos_pasa_al_siguiente(self):
+        brain._groq_agotado.clear()
+        llamados = []
+
+        class R:
+            def __init__(s, c, t=""): s.status_code, s.text, s.headers = c, t, {}
+        def post(url, headers=None, json=None, timeout=0):
+            llamados.append(json["model"])
+            if json["model"] == "primero":
+                return R(400, "The model `primero` requires terms acceptance.")
+            return R(200, "{}")
+        with mock.patch.object(brain.config, "GROQ_MODELS", ["primero", "segundo"], create=True), \
+                mock.patch.object(brain.requests, "post", post):
+            r = brain._post_groq("u", {}, [], [], False)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(llamados, ["primero", "segundo"])
+        brain._groq_agotado.clear()
