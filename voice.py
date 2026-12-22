@@ -160,16 +160,29 @@ def _log(msg: str):
         pass
 
 
+_voz_avisada = set()
+
+
+def _sin_tildes(x: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", x.lower()) if unicodedata.category(c) != "Mn")
+
+
 def _poner_voz(motor):
-    """Elige la voz de Windows: la de config.VOICE_NAME (parte del nombre o del id, sin importar mayúsculas) si existe;
+    """Elige la voz de Windows: la de config.VOICE_NAME (parte del nombre o del id, sin importar mayúsculas ni tildes) si existe;
     si no, la primera en español."""
     voces = motor.getProperty("voices")
-    quiero = (getattr(config, "VOICE_NAME", "") or "").strip().lower()
+    quiero = _sin_tildes((getattr(config, "VOICE_NAME", "") or "").strip())
     if quiero:
         for v in voces:
-            if quiero in v.name.lower() or quiero in v.id.lower():
+            if quiero in _sin_tildes(v.name) or quiero in _sin_tildes(v.id):
                 motor.setProperty("voice", v.id)
                 return
+        if quiero not in _voz_avisada:                    # una sola vez: así se sabe por qué no suena la elegida
+            _voz_avisada.add(quiero)
+            aviso = f"VOICE_NAME={config.VOICE_NAME!r} no está entre las voces que ve Jarvis: " + "; ".join(v.name for v in voces)
+            _log(aviso)
+            print("[voz] " + aviso, flush=True)
     for v in voces:
         if "spanish" in v.name.lower() or "_es-" in v.id.lower():
             motor.setProperty("voice", v.id)
