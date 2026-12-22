@@ -34,6 +34,8 @@ class TestComandos(unittest.TestCase):
         self.assertEqual(dv.buscar_canal(cs, "gamer").name, "Gamer")
         self.assertEqual(dv.buscar_canal(cs, "sala Gamer").name, "Gamer")
         self.assertEqual(dv.buscar_canal(cs, "SALA 1").name, "Sala 1")
+        for frase in ("únete a canal de voz general", "únete al canal de voz Gamer", "entra a general por voz"):
+            self.assertIsNotNone(dv.buscar_canal(cs, dv.comando_voz(frase)[1]), frase)
         self.assertIsNone(dv.buscar_canal(cs, "ga"))      # ambiguo
         self.assertIsNone(dv.buscar_canal(cs, "nada"))
 

@@ -171,7 +171,9 @@ def comando_voz(pedido: str):
 def buscar_canal(canales, nombre: str):
     """El canal de voz cuyo nombre coincide (completo, o contenido si hay uno solo); None si no hay o es ambiguo."""
     q0 = norm(nombre)
-    for q in dict.fromkeys([q0, re.sub(r"^(?:sala|canal|voz)\s+", "", q0)]):       # «la sala Gamer» también encuentra «Gamer»
+    limpio = re.sub(r"^(?:(?:sala|canal|voz|de|del|la|el|a|al)\s+)+", "", q0)       # «el canal de voz Gamer» también encuentra «Gamer»
+    limpio = re.sub(r"(?:\s+(?:por|en)\s+voz|\s+de\s+voz)$", "", limpio)         # «general por voz»
+    for q in dict.fromkeys([q0, limpio]):
         exactos = [c for c in canales if q and norm(c.name) == q]
         if len(exactos) == 1:
             return exactos[0]
