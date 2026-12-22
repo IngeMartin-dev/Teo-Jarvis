@@ -154,6 +154,9 @@ def sintetizar(texto: str):
     return np.repeat(x, 2).tobytes()
 
 
+DAVE = {"ok": 0, "error": 0, "sin_sesion": 0, "sin_usuario": 0, "ultimo_error": ""}   # contadores de diagnóstico
+
+
 def parchear_dave() -> bool:
     """Hace que voice-recv descifre la capa DAVE de cada paquete (con la sesión de la conexión). False si no hay librerías."""
     try:
@@ -173,11 +176,19 @@ def parchear_dave() -> bool:
             datos = transporte(packet)
             sesion = getattr(getattr(voice_client, "_connection", None), "dave_session", None)
             uid = voice_client._ssrc_to_id.get(packet.ssrc)
-            if sesion is None or not getattr(sesion, "ready", False) or uid is None:
-                return datos                             # sin DAVE (o aún sin saber de quién es): tal cual
+            if uid is None:
+                DAVE["sin_usuario"] += 1
+                return datos                             # aún no sé de quién es ese audio
+            if sesion is None or not getattr(sesion, "ready", False):
+                DAVE["sin_sesion"] += 1
+                return datos                             # sin DAVE (o el cifrado aún no está listo): tal cual
             try:
-                return bytes(sesion.decrypt(uid, davey.MediaType.audio, bytes(datos)))
-            except Exception:
+                r = bytes(sesion.decrypt(uid, davey.MediaType.audio, bytes(datos)))
+                DAVE["ok"] += 1
+                return r
+            except Exception as e:
+                DAVE["error"] += 1
+                DAVE["ultimo_error"] = f"{type(e).__name__}: {e}"[:200]
                 return datos                             # silencio de Discord y paquetes sin cifrar
         self.decryptor.decrypt_rtp = decrypt_rtp
     reader.AudioReader.__init__ = __init__
@@ -257,6 +268,14 @@ class SesionVoz:
             await self.activas[gid]["vc"].move_to(canal_voz)
             self.activas[gid]["texto"] = canal_texto
             return f"Me pasé a «{canal_voz.name}»."
+        import logging
+        for nombre in ("discord.ext.voice_recv", "discord.voice_state", "discord.voice_client"):
+            lg = logging.getLogger(nombre)
+            if not lg.handlers:                           # que los errores de audio se vean en la consola de Jarvis
+                h = logging.StreamHandler()
+                h.setFormatter(logging.Formatter("[discord-voz] %(name)s: %(message)s"))
+                lg.addHandler(h)
+                lg.setLevel(logging.WARNING)
         vc = await canal_voz.connect(cls=voice_recv.VoiceRecvClient, timeout=30)
         frases = Frases(lambda uid, pcm: self._frase(gid, uid, pcm))
         parar = threading.Event()
@@ -277,6 +296,13 @@ class SesionVoz:
 
         def vaciar():
             n = caido = 0
+            def informe():
+                dave = vc._connection.dave_session if hasattr(vc, "_connection") else None
+                print(f"[discord-voz] audio: {frases.paquetes} paquetes ({frases.con_voz} con voz) | cifrado DAVE: "
+                      f"sesión={'lista' if getattr(dave, 'ready', False) else 'NO lista' if dave is not None else 'ninguna'}, "
+                      f"descifrados={DAVE['ok']}, errores={DAVE['error']}, sin sesión={DAVE['sin_sesion']}, "
+                      f"sin usuario={DAVE['sin_usuario']}" + (f", último error: {DAVE['ultimo_error']}" if DAVE["ultimo_error"] else ""),
+                      flush=True)
             while not parar.wait(0.3):
                 frases.vaciar()
                 n += 1
@@ -286,11 +312,10 @@ class SesionVoz:
                     self.activas.pop(gid, None)
                     print("[discord-voz] me desconectaron de la llamada.", flush=True)
                     return
-                if n == 100:                              # a los ~30 s: ¿está llegando audio?
-                    print(f"[discord-voz] audio recibido: {frases.paquetes} paquetes, {frases.con_voz} con voz. "
-                          + ("" if frases.paquetes else "Si hay gente hablando y esto es 0, no me llega audio (cifrado DAVE o permisos)."),
-                          flush=True)
+                if n in (33, 100) or n % 200 == 0:        # a los ~10 s, ~30 s y luego cada minuto: ¿llega audio?
+                    informe()
         threading.Thread(target=vaciar, daemon=True, name="discord-voz-silencios").start()
+        asyncio.create_task(self.hablar(gid, "Hola, soy Jarvis. Dime Jarvis y tu orden."))     # prueba de que sé hablar
         return (f"Entré a «{canal_voz.name}». Escucho lo que empiece con «Jarvis». Ojo: para saberlo, el audio del canal se transcribe "
                 "con el reconocedor de Google; no se guarda. Mientras esté en la llamada, el Jarvis del PC no escucha tu micrófono.")
 
@@ -354,6 +379,7 @@ class SesionVoz:
         try:
             pcm = await asyncio.to_thread(sintetizar, texto)
         except Exception as e:
+            print(f"[discord-voz] no pude sintetizar la voz: {type(e).__name__}: {e}", flush=True)
             await s["texto"].send(f"(No pude hablar: {type(e).__name__}. Te lo dejo escrito.)")
             return
 
