@@ -168,3 +168,13 @@ class TestRecados(unittest.TestCase):
         for f in ("quién está en la llamada", "quiénes están", "quien habla", "quién hay en la llamada"):
             self.assertEqual(comando_voz(f), ("quienes", ""), f)
         self.assertIsNone(comando_voz("quién es Messi"))
+
+
+class TestMenciones(unittest.TestCase):
+    def test_recado_a_alguien_mencionado_guarda_su_id(self):
+        with tempfile.TemporaryDirectory() as t:
+            a = discord_bot.Atendedor(lambda x: "ok", usuarios={USUARIO}, charlar=lambda s, m: "PERMISO", avisar=lambda *x: None,
+                                      archivo_dueno=Path(t) / "d.txt")
+            r = a.atender(YO, USUARIO, False, "jarvis dile a @Pepe que hola", "sala", "Martin", {"Pepe": 333})
+            d = r[0][1]["accion"]["decir"]
+            self.assertEqual((d["para"], d["id"]), ("Pepe", 333))

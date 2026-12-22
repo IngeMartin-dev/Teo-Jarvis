@@ -106,7 +106,8 @@ class Atendedor:
             except OSError:
                 pass
 
-    def atender(self, autor_id, usuario: str, es_bot: bool, texto: str, canal, nombre: str = "") -> list:
+    def atender(self, autor_id, usuario: str, es_bot: bool, texto: str, canal, nombre: str = "", menciones=None) -> list:
+        """`menciones`: {nombre visible: id} de las personas @mencionadas (el texto ya trae sus nombres, no sus ID)."""
         pedido = orden(texto)
         if es_bot or pedido is None:
             return []
@@ -116,6 +117,9 @@ class Atendedor:
         if r:                                           # «dile a Juan que...»: lo envía quien conoce Discord
             de = limpiar(nombre or usuario or getattr(config, "USUARIO_NOMBRE", "alguien"))[:40]
             accion = {"decir": {"para": limpiar(r[0]), "texto": limpiar(r[1]), "de": de}}
+            uid = (menciones or {}).get(r[0].lstrip("@"))
+            if uid:
+                accion["decir"]["id"] = uid
             if dueno:
                 self._recordar_dueno(autor_id)
                 return [(self.ACCION, {"canal": canal, "accion": accion, "usuario": de})]
@@ -298,8 +302,14 @@ def _conectar(token: str, atendedor: Atendedor):
                 await avisa("Los recados solo los puedo dar en un servidor.")
                 return
             mencion = re.fullmatch(r"<@!?(\d+)>", d["para"].strip())
-            if mencion:
-                persona = guild.get_member(int(mencion.group(1)))
+            uid = d.get("id") or (int(mencion.group(1)) if mencion else None)
+            if uid:                                        # lo @mencionaron: se sabe exactamente quién es
+                persona = guild.get_member(uid)
+                if persona is None:
+                    try:
+                        persona = await guild.fetch_member(uid)
+                    except Exception:
+                        persona = None
                 cand = [persona] if persona and persona != cliente.user else []
             else:
                 cand = [m for m in buscar_personas(guild.members, d["para"]) if m != cliente.user]
@@ -388,7 +398,14 @@ def _conectar(token: str, atendedor: Atendedor):
 
         @cliente.event
         async def on_message(msg):
-            pedido = None if msg.author.bot else orden(msg.content)
+            if msg.author.bot:
+                return
+            texto, menciones = msg.content, {}
+            for m in msg.mentions:                          # «@Pepe» llega como <@123...>: se pasa a su nombre (y se guarda su ID)
+                if m != cliente.user:
+                    menciones[m.display_name] = m.id
+                    texto = texto.replace(f"<@{m.id}>", "@" + m.display_name).replace(f"<@!{m.id}>", "@" + m.display_name)
+            pedido = orden(texto)
             if pedido is None:
                 return
             try:
@@ -397,7 +414,7 @@ def _conectar(token: str, atendedor: Atendedor):
                     return
                 async with msg.channel.typing():
                     envios = await asyncio.to_thread(atendedor.atender, msg.author.id, msg.author.name, False,
-                                                     msg.content, msg.channel, msg.author.display_name)
+                                                     texto, msg.channel, msg.author.display_name, menciones)
                 await despachar(envios, msg.channel, msg.author)
             except discord.HTTPException as e:
                 atendedor.escribir("Jarvis", f"No pude responder en Discord (error {e.status}); revisa los permisos del bot.")
