@@ -154,7 +154,7 @@ def sintetizar(texto: str):
     return np.repeat(x, 2).tobytes()
 
 
-DAVE = {"ok": 0, "error": 0, "sin_sesion": 0, "sin_usuario": 0, "ultimo_error": ""}   # contadores de diagnóstico
+DAVE = {"ok": 0, "error": 0, "sin_sesion": 0, "sin_usuario": 0, "opus_error": 0, "ultimo_error": ""}   # contadores de diagnóstico
 
 
 def parchear_dave() -> bool:
@@ -167,6 +167,18 @@ def parchear_dave() -> bool:
     if getattr(reader.AudioReader, "_dave_parcheado", False):
         return True
     iniciar_lector = reader.AudioReader.__init__
+    from discord.ext.voice_recv import opus as opus_recv
+    from discord.opus import OpusError
+    decodificar = opus_recv.PacketDecoder._decode_packet
+
+    def _decode_packet(self, packet):
+        try:
+            return decodificar(self, packet)
+        except OpusError as e:                           # sin esto, UN paquete corrupto mata el hilo y no se oye a nadie más
+            DAVE["opus_error"] += 1
+            DAVE["ultimo_error"] = f"audio corrupto ({e}); casi siempre es el cifrado de Discord sin descifrar"
+            return packet, b""
+    opus_recv.PacketDecoder._decode_packet = _decode_packet
 
     def __init__(self, sink, voice_client, **kw):
         iniciar_lector(self, sink, voice_client, **kw)
@@ -269,13 +281,19 @@ class SesionVoz:
             self.activas[gid]["texto"] = canal_texto
             return f"Me pasé a «{canal_voz.name}»."
         import logging
-        for nombre in ("discord.ext.voice_recv", "discord.voice_state", "discord.voice_client"):
+        class SoloCifrado(logging.Filter):                 # de lo detallado, solo lo del cifrado DAVE/MLS (y todo lo de WARNING para arriba)
+            def filter(self, r):
+                return r.levelno >= logging.WARNING or any(x in r.getMessage() for x in ("DAVE", "MLS", "dave"))
+        for nombre, nivel in (("discord.ext.voice_recv", logging.WARNING), ("discord.voice_client", logging.WARNING),
+                              ("discord.voice_state", logging.DEBUG), ("discord.gateway", logging.DEBUG)):
             lg = logging.getLogger(nombre)
-            if not lg.handlers:                           # que los errores de audio se vean en la consola de Jarvis
+            if not lg.handlers:                           # que los errores de audio y de cifrado se vean en la consola de Jarvis
                 h = logging.StreamHandler()
                 h.setFormatter(logging.Formatter("[discord-voz] %(name)s: %(message)s"))
+                h.addFilter(SoloCifrado())
                 lg.addHandler(h)
-                lg.setLevel(logging.WARNING)
+                lg.setLevel(nivel)
+                lg.propagate = False
         vc = await canal_voz.connect(cls=voice_recv.VoiceRecvClient, timeout=30)
         frases = Frases(lambda uid, pcm: self._frase(gid, uid, pcm))
         parar = threading.Event()
@@ -301,7 +319,8 @@ class SesionVoz:
                 print(f"[discord-voz] audio: {frases.paquetes} paquetes ({frases.con_voz} con voz) | cifrado DAVE: "
                       f"sesión={'lista' if getattr(dave, 'ready', False) else 'NO lista' if dave is not None else 'ninguna'}, "
                       f"descifrados={DAVE['ok']}, errores={DAVE['error']}, sin sesión={DAVE['sin_sesion']}, "
-                      f"sin usuario={DAVE['sin_usuario']}" + (f", último error: {DAVE['ultimo_error']}" if DAVE["ultimo_error"] else ""),
+                      f"sin usuario={DAVE['sin_usuario']}, audio corrupto={DAVE['opus_error']}, puedo cifrar={'sí' if self.cifrado_listo(vc) else 'NO'}"
+                      + (f", último error: {DAVE['ultimo_error']}" if DAVE["ultimo_error"] else ""),
                       flush=True)
             while not parar.wait(0.3):
                 frases.vaciar()
@@ -315,7 +334,7 @@ class SesionVoz:
                 if n in (33, 100) or n % 200 == 0:        # a los ~10 s, ~30 s y luego cada minuto: ¿llega audio?
                     informe()
         threading.Thread(target=vaciar, daemon=True, name="discord-voz-silencios").start()
-        asyncio.create_task(self.hablar(gid, "Hola, soy Jarvis. Dime Jarvis y tu orden."))     # prueba de que sé hablar
+        asyncio.create_task(self.saludar(gid))                # prueba de que sé hablar (cuando el cifrado esté listo)
         return (f"Entré a «{canal_voz.name}». Escucho lo que empiece con «Jarvis». Ojo: para saberlo, el audio del canal se transcribe "
                 "con el reconocedor de Google; no se guarda. Mientras esté en la llamada, el Jarvis del PC no escucha tu micrófono.")
 
@@ -351,11 +370,42 @@ class SesionVoz:
         envios = self.atendedor.atender(uid, usuario, False, texto, self.destino_voz(gid, s["texto"]), nombre=nombre)
         asyncio.run_coroutine_threadsafe(self.despachar(envios, s["texto"]), self.bucle)
 
+    @staticmethod
+    def cifrado_listo(vc) -> bool:
+        con = getattr(vc, "_connection", None)
+        return bool(getattr(con, "can_encrypt", True))
+
+    async def esperar_cifrado(self, servidor_id, segundos: float = 15) -> bool:
+        """Espera a que Discord termine de montar el cifrado de la llamada (sin él, el audio que envío no lo oye nadie)."""
+        fin = time.monotonic() + segundos
+        while time.monotonic() < fin:
+            s = self.activas.get(servidor_id)
+            if not s:
+                return False
+            if self.cifrado_listo(s["vc"]):
+                return True
+            await asyncio.sleep(0.25)
+        return False
+
+    async def saludar(self, servidor_id):
+        if await self.esperar_cifrado(servidor_id):
+            await self.hablar(servidor_id, "Hola, soy Jarvis. Dime Jarvis y tu orden.")
+            return
+        s = self.activas.get(servidor_id)
+        if s:
+            try:
+                version = __import__("davey").__version__
+            except Exception:
+                version = "no instalada"
+            await s["texto"].send("No logré montar el cifrado de la llamada (DAVE), así que no me oirían ni te oiría. "
+                                  f"Mi librería de cifrado: davey {version}. Actualiza con "
+                                  "`pip install -U discord.py discord-ext-voice-recv davey`, reinicia Jarvis y mira la consola.")
+
     async def pitar(self, servidor_id):
         """Bip de «te oí» (no espera a que termine de hablar otra cosa)."""
         import discord
         s = self.activas.get(servidor_id)
-        if not s or not s["vc"].is_connected() or s["vc"].is_playing():
+        if not s or not s["vc"].is_connected() or s["vc"].is_playing() or not self.cifrado_listo(s["vc"]):
             return
         datos = pitido()
 
@@ -393,6 +443,9 @@ class SesionVoz:
 
             def is_opus(self):
                 return False
+        if not await self.esperar_cifrado(servidor_id, 10):
+            await s["texto"].send("(No pude hablar en la llamada: el cifrado de Discord no está listo. Te lo dejo escrito.)")
+            return
         async with s["lock"]:
             vc = s["vc"]
             if not vc.is_connected():
