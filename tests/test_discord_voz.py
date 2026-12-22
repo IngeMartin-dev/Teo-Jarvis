@@ -141,5 +141,23 @@ class TestAudio(unittest.TestCase):
         self.assertEqual(listas, [])
 
 
+class TestTransiciones(unittest.TestCase):
+    def test_prepara_y_ejecuta_la_transicion_en_davey(self):
+        try:
+            import discord.voice_state as vs
+        except ImportError:
+            self.skipTest("falta discord.py")
+        import asyncio, types
+        dv.parchear_transiciones()
+        dv.parchear_transiciones()                           # idempotente
+        llamadas = []
+        ses = types.SimpleNamespace(prepare_transition=lambda t, v: llamadas.append(("prep", t, v)),
+                                    execute_transition=lambda t: llamadas.append(("exec", t)) or True)
+        yo = types.SimpleNamespace(dave_session=ses, dave_pending_transitions={125: 1}, dave_protocol_version=0, dave_downgraded=False)
+        asyncio.run(vs.VoiceConnectionState._execute_transition(yo, 125))
+        self.assertEqual(llamadas, [("prep", 125, 1), ("exec", 125)])
+        self.assertEqual(yo.dave_protocol_version, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

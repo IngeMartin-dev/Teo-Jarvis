@@ -154,11 +154,57 @@ def sintetizar(texto: str):
     return np.repeat(x, 2).tobytes()
 
 
-DAVE = {"ok": 0, "error": 0, "sin_sesion": 0, "sin_usuario": 0, "opus_error": 0, "ultimo_error": ""}   # contadores de diagnóstico
+DAVE = {"ok": 0, "error": 0, "sin_sesion": 0, "sin_usuario": 0, "opus_error": 0, "transiciones": 0, "ultimo_error": ""}   # contadores de diagnóstico
+
+
+def parchear_transiciones() -> bool:
+    """discord.py 2.7.1 procesa el «welcome»/«commit» del cifrado pero nunca llama a prepare_transition/execute_transition de davey,
+    que davey exige para dejar la sesión lista: sin eso no se puede ni cifrar (nadie oye al bot) ni descifrar (no se oye a nadie).
+    Aquí se añade ese paso. Es idempotente y no hace nada si discord.py ya lo hace."""
+    try:
+        import discord.voice_state as vs
+        import discord.gateway as gw
+    except ImportError:
+        return False
+    if getattr(vs.VoiceConnectionState, "_dave_transiciones", False):
+        return True
+    ejecutar = vs.VoiceConnectionState._execute_transition
+    binario = gw.DiscordVoiceWebSocket.received_binary_message
+
+    def cambiar(sesion, tid, version):
+        try:
+            sesion.prepare_transition(tid, version)
+            sesion.execute_transition(tid)
+            DAVE["transiciones"] += 1
+        except Exception as e:
+            DAVE["error"] += 1
+            DAVE["ultimo_error"] = f"transición {tid}: {type(e).__name__}: {e}"[:200]
+
+    async def _execute_transition(self, transition_id):
+        sesion, version = self.dave_session, self.dave_pending_transitions.get(transition_id)
+        await ejecutar(self, transition_id)
+        if sesion is not None and version is not None:
+            cambiar(sesion, transition_id, version)
+
+    async def received_binary_message(self, msg):
+        await binario(self, msg)
+        # welcome (30) / commit (29) con transición 0: se ejecuta de inmediato y discord.py no la registra
+        try:
+            if len(msg) >= 5 and msg[2] in (29, 30) and int.from_bytes(msg[3:5], "big") == 0:
+                con = self._connection
+                if con.dave_session is not None and not con.dave_session.ready:
+                    cambiar(con.dave_session, 0, con.dave_protocol_version)
+        except Exception:
+            pass
+    vs.VoiceConnectionState._execute_transition = _execute_transition
+    gw.DiscordVoiceWebSocket.received_binary_message = received_binary_message
+    vs.VoiceConnectionState._dave_transiciones = True
+    return True
 
 
 def parchear_dave() -> bool:
     """Hace que voice-recv descifre la capa DAVE de cada paquete (con la sesión de la conexión). False si no hay librerías."""
+    parchear_transiciones()
     try:
         import davey
         from discord.ext.voice_recv import reader
@@ -318,7 +364,7 @@ class SesionVoz:
                 dave = vc._connection.dave_session if hasattr(vc, "_connection") else None
                 print(f"[discord-voz] audio: {frases.paquetes} paquetes ({frases.con_voz} con voz) | cifrado DAVE: "
                       f"sesión={'lista' if getattr(dave, 'ready', False) else 'NO lista' if dave is not None else 'ninguna'}, "
-                      f"descifrados={DAVE['ok']}, errores={DAVE['error']}, sin sesión={DAVE['sin_sesion']}, "
+                      f"descifrados={DAVE['ok']}, transiciones={DAVE['transiciones']}, errores={DAVE['error']}, sin sesión={DAVE['sin_sesion']}, "
                       f"sin usuario={DAVE['sin_usuario']}, audio corrupto={DAVE['opus_error']}, puedo cifrar={'sí' if self.cifrado_listo(vc) else 'NO'}"
                       + (f", último error: {DAVE['ultimo_error']}" if DAVE["ultimo_error"] else ""),
                       flush=True)
