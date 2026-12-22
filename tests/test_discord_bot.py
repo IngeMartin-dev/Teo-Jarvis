@@ -77,6 +77,24 @@ class TestDiscordBot(unittest.TestCase):
         self.assertEqual(self.a.atender(OTRO, "pepe", False, "jarvis hola", "sala"), [])   # muy seguido
         self.assertIn("Muy largo", self.otro("jarvis " + "a" * 600)[0][1])
 
+    def test_distingue_personas_con_su_propia_conversacion(self):
+        vistos = []
+        self.a.charlar = lambda sis, msgs: vistos.append((sis, msgs)) or "ok"
+        self.t += 5; self.a.atender(OTRO, "pepe", False, "jarvis me llamo Pepe", "sala", nombre="Pepe 😎")
+        self.t += 5; self.a.atender(333, "ana", False, "jarvis hola", "sala", nombre="Ana")
+        self.t += 5; self.a.atender(OTRO, "pepe", False, "jarvis cómo me llamo", "sala", nombre="Pepe 😎")
+        self.assertIn("«Ana»", vistos[1][0])
+        self.assertEqual([m["content"] for m in vistos[1][1]], ["hola"])          # no ve lo de Pepe
+        self.assertEqual([m["role"] for m in vistos[2][1]], ["user", "assistant", "user"])   # Pepe sí recuerda lo suyo
+
+    def test_numero_en_palabras_y_accion_autorizada(self):
+        self.a.solicitar("9", "ana", "Ana", "que me una a la llamada de voz «Sala 1»", "sala", accion={"unirse": 5})
+        envios = self.yo("jarvis sí uno")
+        self.assertEqual(envios[0][0], self.a.ACCION)
+        self.assertEqual(envios[0][1]["accion"], {"unirse": 5})
+        self.assertEqual(self.pedidos, [])                                   # no se manda como orden al PC
+        self.assertIn("No hay", self.yo("jarvis sí 1")[0][1])                # y no se repite
+
     def test_trozos(self):
         self.assertEqual([len(p) for p in discord_bot.trozos("a" * 4500)], [2000, 2000, 500])
 

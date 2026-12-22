@@ -1,4 +1,4 @@
-"""Jarvis en Discord: responde a CUALQUIERA cuyo mensaje EMPIECE con «Jarvis». Las acciones de otros necesitan tu permiso.
+"""Jarvis en Discord (texto y voz): responde a CUALQUIERA cuyo mensaje EMPIECE con «Jarvis». Las acciones de otros necesitan tu permiso.
 
 Usa un bot oficial de Discord (DISCORD_BOT_TOKEN en .env), en canales de servidor o por mensaje directo al bot.
 - Dueño (DISCORD_USUARIOS: usuario o ID): sus órdenes se ejecutan directo.
@@ -8,7 +8,11 @@ Usa un bot oficial de Discord (DISCORD_BOT_TOKEN en .env), en canales de servido
 El envío de mensajes A otras personas o canales es aparte: tools_discord.py.
 """
 import asyncio, re, threading, time, unicodedata
+import collections
 import config, llm_texto, notificaciones
+from discord_voz import SesionVoz, comando_voz, buscar_canal
+
+DestinoVoz = collections.namedtuple("DestinoVoz", "servidor texto")   # contestar hablando en la llamada (y por escrito en `texto`)
 
 _LIMITE = 2000        # máximo de Discord por mensaje
 _MAX_PEDIDO = 500     # de otra persona: debe caber entero en la solicitud para que veas TODO lo que autorizas
@@ -17,8 +21,12 @@ _PAUSA = 3            # segundos mínimos entre mensajes de una misma persona qu
 _MAX_PENDIENTES = 10
 _PREFIJO = re.compile(r"^\s*jarvis\b[\s,.:;!¡¿-]*", re.I)
 _DECISION = re.compile(r"^(s[ií]|no)\b[\s,]*#?(\d+)?[\s.!]*$", re.I)
+_PALABRAS = {"uno": "1", "una": "1", "dos": "2", "tres": "3", "cuatro": "4", "cinco": "5", "seis": "6", "siete": "7",
+             "ocho": "8", "nueve": "9", "diez": "10"}
+_MEMORIA_S, _TURNOS = 1800, 6      # cuánto recuerda a cada persona y cuántos intercambios
 _SISTEMA = (
-    "Eres Jarvis, el asistente de {usuario}, respondiendo en Discord a OTRA persona (no a {usuario}). No tienes herramientas. "
+    "Eres Jarvis, el asistente de {usuario}, respondiendo en Discord a OTRA persona (no a {usuario}): se llama «{otro}» (no es {usuario}, "
+    "aunque se parezca el nombre). Trátala por su nombre y no mezcles lo que dice con otras personas. No tienes herramientas. "
     "Si piden que hagas algo (abrir, cerrar, enviar, llamar, crear, instalar, agendar, apagar, poner música, mirar la pantalla...) "
     "en el computador, el celular o las cuentas de {usuario}, o preguntan datos privados de él (mensajes, correos, agenda, archivos, "
     "contactos, qué está haciendo), responde únicamente la palabra PERMISO. Para saludos, charla o preguntas generales, responde "
@@ -58,6 +66,7 @@ class Atendedor:
     """Decide qué hacer con cada mensaje (no depende de la librería de Discord).
     atender() devuelve [(destino, texto)]; destino = el canal que se le pasó, o DUENO (mensaje directo a ti)."""
     DUENO = "dueno"
+    ACCION = "accion"      # destino de una solicitud autorizada que no es una orden al PC (p. ej. unirse a una llamada)
 
     def __init__(self, responder, escribir=lambda quien, texto: None, usuarios=None, charlar=None, avisar=None,
                  reloj=time.time, archivo_dueno=None):
@@ -68,6 +77,7 @@ class Atendedor:
         self.avisar = avisar or notificaciones.avisar_celular
         self.reloj = reloj
         self.pendientes = {}                             # número -> solicitud
+        self.historial = {}                              # autor -> [hora, [(rol, texto)]]: conversación con cada persona, separada
         self._numero = 0
         self._ultimo = {}
         self._lock = threading.Lock()                    # una orden a la vez
@@ -91,7 +101,7 @@ class Atendedor:
             except OSError:
                 pass
 
-    def atender(self, autor_id, usuario: str, es_bot: bool, texto: str, canal) -> list:
+    def atender(self, autor_id, usuario: str, es_bot: bool, texto: str, canal, nombre: str = "") -> list:
         pedido = orden(texto)
         if es_bot or pedido is None:
             return []
@@ -99,7 +109,7 @@ class Atendedor:
         if self.es_dueno(autor_id, usuario):
             self._recordar_dueno(autor_id)
             return self._del_dueno(pedido, canal)
-        return self._de_otro(str(autor_id), limpiar(usuario or "alguien"), limpiar(pedido), canal)
+        return self._de_otro(str(autor_id), limpiar(usuario or "alguien"), limpiar(pedido), canal, limpiar(nombre or usuario or "alguien")[:40])
 
     # ---------- dueño ----------
     def _del_dueno(self, pedido: str, canal) -> list:
@@ -108,7 +118,7 @@ class Atendedor:
         if pedido.lower() == "pendientes":
             lista = "\n".join(f"{n}. {p['usuario']}: {p['pedido']}" for n, p in self.pendientes.items())
             return [(canal, lista or "No hay solicitudes pendientes.")]
-        m = _DECISION.match(pedido)
+        m = _DECISION.match(" ".join(_PALABRAS.get(w.lower(), w) for w in pedido.split()))
         if m and m.group(2):
             return self._decidir(int(m.group(2)), m.group(1).lower() != "no", canal)
         if m and self.pendientes:       # sin número no se autoriza nada: podrías aprobar algo que no viste
@@ -123,6 +133,8 @@ class Atendedor:
         if not si:
             res = [(p["canal"], f"{p['usuario']}: no se autorizó «{p['pedido']}».")]
             return res if p["canal"] == canal else res + [(canal, f"Rechacé la solicitud {numero}.")]
+        if p.get("accion"):
+            return [(self.ACCION, p)]                    # la ejecuta quien conoce Discord (unirse a la llamada...)
         salida = self._ejecutar(p["pedido"], f"{p['usuario']} (Discord, autorizado)")
         res = [(p["canal"], f"{p['usuario']}: {salida}")]
         return res if p["canal"] == canal else res + [(canal, f"Hecho ({numero}): {salida}")]
@@ -138,7 +150,7 @@ class Atendedor:
         return salida or "Listo."
 
     # ---------- los demás ----------
-    def _de_otro(self, autor: str, usuario: str, pedido: str, canal) -> list:
+    def _de_otro(self, autor: str, usuario: str, pedido: str, canal, nombre: str = "", accion=None) -> list:
         ahora = self.reloj()
         if ahora - self._ultimo.get(autor, -_PAUSA) < _PAUSA:
             return []
@@ -148,22 +160,34 @@ class Atendedor:
         if len(pedido) > _MAX_PEDIDO:
             return [(canal, f"Muy largo; escríbelo en menos de {_MAX_PEDIDO} caracteres.")]
         jefe = getattr(config, "USUARIO_NOMBRE", "mi usuario")
-        try:
-            respuesta = self.charlar(_SISTEMA.format(usuario=jefe), [{"role": "user", "content": pedido}])
-        except Exception:
-            respuesta = "PERMISO"                        # sin modelo no se decide solo: te pregunta
-        if "PERMISO" not in respuesta:
-            return [(canal, respuesta)]
+        if accion is None:
+            h = self.historial.get(autor)
+            previo = h[1] if h and ahora - h[0] < _MEMORIA_S else []
+            msgs = [{"role": r, "content": t} for r, t in previo] + [{"role": "user", "content": pedido}]
+            try:
+                respuesta = self.charlar(_SISTEMA.format(usuario=jefe, otro=nombre or usuario), msgs)
+            except Exception:
+                respuesta = "PERMISO"                    # sin modelo no se decide solo: te pregunta
+            if "PERMISO" not in respuesta:
+                self.historial[autor] = [ahora, (previo + [("user", pedido), ("assistant", respuesta)])[-2 * _TURNOS:]]
+                return [(canal, respuesta)]
+        return self.solicitar(autor, usuario, nombre, pedido, canal, accion)
+
+    def solicitar(self, autor: str, usuario: str, nombre: str, pedido: str, canal, accion=None) -> list:
+        """Registra una solicitud de otra persona y te la manda a ti (mensaje directo + aviso al celular)."""
+        jefe = getattr(config, "USUARIO_NOMBRE", "mi usuario")
+        quien = usuario if not nombre or nombre == usuario else f"{nombre} (@{usuario})"
         with self._lock_pend:
             if any(p["autor"] == autor for p in self.pendientes.values()) or len(self.pendientes) >= _MAX_PENDIENTES:
                 return [(canal, f"Todavía estoy esperando que {jefe} responda; inténtalo después.")]
             self._numero += 1
             n = self._numero
-            self.pendientes[n] = {"autor": autor, "usuario": usuario, "pedido": pedido, "canal": canal, "hora": ahora}
-        solicitud = f"{usuario} me pide:\n```\n{pedido}\n```\nResponde «jarvis sí {n}» o «jarvis no {n}»."
-        self.escribir("Jarvis", f"{usuario} pide por Discord: «{pedido}». Autoriza en Discord con «jarvis sí {n}».")
+            self.pendientes[n] = {"autor": autor, "usuario": quien, "pedido": pedido, "canal": canal, "hora": self.reloj(),
+                                  "accion": accion}
+        solicitud = f"{quien} me pide:\n```\n{pedido}\n```\nResponde «jarvis sí {n}» o «jarvis no {n}»."
+        self.escribir("Jarvis", f"{quien} pide por Discord: «{pedido}». Autoriza en Discord con «jarvis sí {n}».")
         try:
-            self.avisar(f"{usuario} pide: «{pedido}». Responde en Discord «jarvis sí {n}» o «jarvis no {n}».", "Jarvis (Discord)")
+            self.avisar(f"{quien} pide: «{pedido}». Responde en Discord «jarvis sí {n}» o «jarvis no {n}».", "Jarvis (Discord)")
         except Exception:
             pass
         return [(canal, f"Tengo que pedirle permiso a {jefe}. (Solicitud {n})"), (self.DUENO, solicitud)]
@@ -187,6 +211,7 @@ def _conectar(token: str, atendedor: Atendedor):
         intents.message_content = True
         nadie = discord.AllowedMentions.none()
         cliente = discord.Client(intents=intents, allowed_mentions=nadie)
+        jefe = getattr(config, "USUARIO_NOMBRE", "mi usuario")
 
         async def mandar(destino, texto, **kw):
             for t in trozos(texto):
@@ -206,26 +231,88 @@ def _conectar(token: str, atendedor: Atendedor):
             else:
                 await mandar(canal, texto)
 
+        voz = None
+
+        async def despachar(envios, canal):
+            for destino, texto in envios:
+                if destino == Atendedor.DUENO:
+                    await avisar_dueno(texto, canal)
+                elif destino == Atendedor.ACCION:
+                    await ejecutar_accion(texto)
+                elif isinstance(destino, DestinoVoz):
+                    await mandar(destino.texto, "🎙 " + texto)
+                    await voz.hablar(destino.servidor, texto)
+                else:
+                    await mandar(destino, texto)
+
+        async def ejecutar_accion(p):
+            """Una solicitud de otra persona que autorizaste y no es una orden al PC."""
+            canal = p["canal"]
+            canal_texto = canal.texto if isinstance(canal, DestinoVoz) else canal
+            canal_voz = cliente.get_channel(p["accion"]["unirse"])
+            if canal_voz is None:
+                await mandar(canal_texto, "Ese canal de voz ya no está.")
+                return
+            try:
+                await mandar(canal_texto, await voz.unirse(canal_voz, canal_texto))
+            except Exception as e:
+                await mandar(canal_texto, f"No pude entrar a la llamada ({type(e).__name__}).")
+
+        def destino_voz(gid, texto):
+            return DestinoVoz(gid, texto)
+
+        async def comando(msg, cmd) -> bool:
+            """«jarvis únete» / «jarvis sal». Tú lo haces directo; si lo pide otra persona, te pide permiso."""
+            dueno = atendedor.es_dueno(msg.author.id, msg.author.name)
+            if dueno:
+                atendedor._recordar_dueno(msg.author.id)
+            if msg.guild is None:
+                await mandar(msg.channel, "Las llamadas de voz son de los servidores; pídemelo desde uno.")
+                return True
+            if cmd[0] == "salir":
+                await mandar(msg.channel, await voz.salir(msg.guild.id) if dueno else f"Solo {jefe} puede pedirme que salga de la llamada.")
+                return True
+            if cmd[1]:
+                canal_voz = buscar_canal(list(msg.guild.voice_channels) + list(msg.guild.stage_channels), cmd[1])
+                falta = f"No encuentro un canal de voz «{cmd[1]}» (o hay varios parecidos)."
+            else:
+                canal_voz = msg.author.voice.channel if getattr(msg.author, "voice", None) else None
+                falta = "Entra primero a un canal de voz, o dime cuál: «jarvis únete a Sala 1»."
+            if canal_voz is None:
+                await mandar(msg.channel, falta)
+            elif dueno:
+                try:
+                    await mandar(msg.channel, await voz.unirse(canal_voz, msg.channel))
+                except Exception as e:
+                    await mandar(msg.channel, f"No pude entrar a la llamada ({type(e).__name__}). ¿Tengo permiso de Conectar y Hablar en ese canal?")
+            else:
+                envios = atendedor.solicitar(str(msg.author.id), limpiar(msg.author.name), limpiar(msg.author.display_name)[:40],
+                                             f"que me una a la llamada de voz «{limpiar(canal_voz.name)}»", msg.channel,
+                                             accion={"unirse": canal_voz.id})
+                await despachar(envios, msg.channel)
+            return True
+
         @cliente.event
         async def on_ready():
             atendedor.escribir("Jarvis", f"Conectado a Discord como {cliente.user}. Escríbeme empezando con «Jarvis».")
 
         @cliente.event
         async def on_message(msg):
-            if msg.author.bot or orden(msg.content) is None:
+            pedido = None if msg.author.bot else orden(msg.content)
+            if pedido is None:
                 return
             try:
+                cmd = comando_voz(pedido)
+                if cmd and await comando(msg, cmd):
+                    return
                 async with msg.channel.typing():
                     envios = await asyncio.to_thread(atendedor.atender, msg.author.id, msg.author.name, False,
-                                                     msg.content, msg.channel)
-                for destino, texto in envios:
-                    if destino == Atendedor.DUENO:
-                        await avisar_dueno(texto, msg.channel)
-                    else:
-                        await mandar(destino, texto)
+                                                     msg.content, msg.channel, msg.author.display_name)
+                await despachar(envios, msg.channel)
             except discord.HTTPException as e:
                 atendedor.escribir("Jarvis", f"No pude responder en Discord (error {e.status}); revisa los permisos del bot.")
 
+        voz = SesionVoz(cliente, atendedor, destino_voz, despachar, asyncio.get_running_loop())
         async with cliente:
             await cliente.start(token)
 

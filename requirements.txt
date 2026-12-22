@@ -18,4 +18,5 @@ pycaw; sys_platform == 'win32'
 soundcard
 numpy
 ddgs
-discord.py
+discord.py[voice]
+discord-ext-voice-recv

@@ -173,7 +173,7 @@ Cualquiera que empiece su mensaje con «Jarvis» (o «jarvis») recibe respuesta
 
 1. Entra a <https://discord.com/developers/applications> → **New Application** → ponle «Jarvis».
 2. En **Bot**: activa **Message Content Intent**, guarda, y con **Reset Token** copia el token.
-3. En **OAuth2 → URL Generator**: marca `bot` y los permisos *View Channels*, *Send Messages* y *Read Message History*. Abre la URL e invita el bot a tu servidor.
+3. En **OAuth2 → URL Generator**: marca `bot` y los permisos *View Channels*, *Send Messages*, *Read Message History*, *Connect* y *Speak*. Abre la URL e invita el bot a tu servidor.
 4. Escribe el primer «Jarvis, hola» tú: así el bot aprende quién eres y puede mandarte las solicitudes por mensaje directo.
 5. En tu `.env`:
 ```
@@ -183,6 +183,13 @@ DISCORD_USUARIOS=tu_usuario_o_id
 6. `pip install -r requirements.txt` y reinicia Jarvis.
 
 **Seguridad:** solo tú autorizas; se te reconoce por tu usuario o ID, no por el apodo visible. Antes de decir «sí», lee lo que piden: se ejecuta con todos los permisos de Jarvis y la respuesta se publica donde lo pidieron. El token es secreto: no lo compartas ni lo subas.
+
+### Canales de voz
+- **«Jarvis, únete»** (estando tú en un canal de voz) o **«Jarvis, únete a Sala 1»** (por nombre): entra a la llamada. **«Jarvis, sal de la llamada»** lo saca (solo tú). Si otra persona le pide que entre, te pide permiso como con cualquier acción.
+- Dentro, oye a **cada persona por separado**, así que sabe quién habla: si dices «Jarvis, abre Chrome» se ejecuta; si lo dice otro, te llega la solicitud por mensaje directo y la autorizas con «jarvis sí 1» (escrito o hablado: «jarvis sí uno»). Las respuestas las **dice en voz alta** (voz de Windows, sin ffmpeg) y también las deja escritas en el canal de texto donde lo llamaste.
+- **Privacidad:** para saber si alguien dijo «Jarvis», el audio de **todos** los del canal se transcribe con el reconocedor de Google (el mismo de la voz del PC); no se guarda, y lo que no empieza con «Jarvis» se descarta. Avísales a quienes estén en la llamada.
+- **Conversaciones separadas:** con las demás personas, Jarvis las trata por su nombre y recuerda 30 minutos solo lo que ellas le han dicho, sin mezclarlo con otras ni con lo tuyo.
+- **Cifrado de Discord (DAVE):** todas las llamadas van cifradas de extremo a extremo; discord.py ya lo maneja para hablar y Jarvis le añade el descifrado para escuchar (`discord_voz.parchear_dave`). Es lo más nuevo y delicado: si te contesta pero no te oye, mira la consola, y actualiza con `pip install -U discord.py discord-ext-voice-recv davey`.
 
 ## Contactos (`contactos.json`)
 Para no tener que decir números ni correos, Jarvis busca a las personas en `contactos.json` (junto al código). Si no existe, lo crea la primera vez copiando `contactos.example.json`. Git **lo ignora** porque tiene datos personales.
