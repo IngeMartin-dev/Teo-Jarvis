@@ -20,6 +20,14 @@ _RACHA_MAX = 4.0               # segundos seguidos «con voz» sin una sola paus
 _FACTOR = 2.5                  # además, la voz debe superar el ruido de fondo de esa persona por este factor
 
 
+_en_llamada = set()           # servidores con una llamada activa
+
+
+def en_llamada() -> bool:
+    """¿Está Jarvis dentro de una llamada de voz de Discord? (el Jarvis del PC deja de escuchar el micrófono mientras tanto)"""
+    return bool(_en_llamada) and bool(getattr(config, "DISCORD_PAUSAR_VOZ_PC", True))
+
+
 def inicio_orden(texto: str):
     """La orden tras «Jarvis» si la frase empieza con él (acepta las variantes del reconocedor), o None."""
     m = re.match(getattr(config, "WAKE_REGEX", r"^\s*jarvis\b[ ,.!¿?]*"), texto or "", re.I)
@@ -265,25 +273,33 @@ class SesionVoz:
                 pass
         vc.listen(Sink())
         self.activas[gid] = {"vc": vc, "texto": canal_texto, "frases": frases, "parar": parar, "lock": asyncio.Lock()}
+        _en_llamada.add(gid)
 
         def vaciar():
-            n = 0
+            n = caido = 0
             while not parar.wait(0.3):
                 frases.vaciar()
                 n += 1
+                caido = 0 if vc.is_connected() else caido + 1
+                if caido >= 30:                           # ~9 s desconectado (me sacaron o se cayó): el PC vuelve a escuchar
+                    _en_llamada.discard(gid)
+                    self.activas.pop(gid, None)
+                    print("[discord-voz] me desconectaron de la llamada.", flush=True)
+                    return
                 if n == 100:                              # a los ~30 s: ¿está llegando audio?
                     print(f"[discord-voz] audio recibido: {frases.paquetes} paquetes, {frases.con_voz} con voz. "
                           + ("" if frases.paquetes else "Si hay gente hablando y esto es 0, no me llega audio (cifrado DAVE o permisos)."),
                           flush=True)
         threading.Thread(target=vaciar, daemon=True, name="discord-voz-silencios").start()
         return (f"Entré a «{canal_voz.name}». Escucho lo que empiece con «Jarvis». Ojo: para saberlo, el audio del canal se transcribe "
-                "con el reconocedor de Google; no se guarda.")
+                "con el reconocedor de Google; no se guarda. Mientras esté en la llamada, el Jarvis del PC no escucha tu micrófono.")
 
     async def salir(self, servidor_id) -> str:
         s = self.activas.pop(servidor_id, None)
         if not s:
             return "No estoy en ninguna llamada."
         s["parar"].set()
+        _en_llamada.discard(servidor_id)
         await s["vc"].disconnect(force=True)
         return "Salí de la llamada."
 

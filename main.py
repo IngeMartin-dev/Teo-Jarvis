@@ -303,7 +303,8 @@ if canal_remoto.iniciar(brain.responder, escribir) is not None:   # «Martín, e
 import discord_bot
 discord_bot.iniciar(brain.responder, escribir)      # «Jarvis, …» escrito en Discord (ver README)
 threading.Thread(target=tray.run, daemon=True).start()
-threading.Thread(target=voice.escuchar_en_bucle, args=(procesar, lambda: activo),
+import discord_voz
+threading.Thread(target=voice.escuchar_en_bucle, args=(procesar, lambda: activo and not discord_voz.en_llamada()),
                  kwargs={"atajo": gestor_llamadas.atajo_voz}, daemon=True).start()
 
 if config.CONVERSACION_CONTINUA:

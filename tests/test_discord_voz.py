@@ -51,6 +51,17 @@ class TestComandos(unittest.TestCase):
         self.assertIs(dv.mas_poblado([V("x", [M(True), M(True)]), uno]), uno)  # los bots no cuentan
         self.assertIsNone(dv.mas_poblado([vacio, V("y", [M(True)])]))
 
+    def test_pausa_la_voz_del_pc_durante_la_llamada(self):
+        self.assertFalse(dv.en_llamada())
+        dv._en_llamada.add(1)
+        try:
+            self.assertTrue(dv.en_llamada())
+            dv.config.DISCORD_PAUSAR_VOZ_PC = False
+            self.assertFalse(dv.en_llamada())
+        finally:
+            dv.config.DISCORD_PAUSAR_VOZ_PC = True
+            dv._en_llamada.discard(1)
+
     def test_inicio_orden(self):
         self.assertEqual(dv.inicio_orden("Jarvis, abre Chrome"), "abre Chrome")
         self.assertEqual(dv.inicio_orden("oye yarvis hola"), "hola")
