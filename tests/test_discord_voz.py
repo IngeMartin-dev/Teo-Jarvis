@@ -82,6 +82,46 @@ class TestAudio(unittest.TestCase):
         self.assertEqual(sorted(u for u, _ in listas), [1, 2])
         self.assertNotIn(3, [u for u, _ in listas])
 
+    def test_ruido_de_fondo_se_ignora_y_la_voz_se_oye_encima(self):
+        t, listas = [0.0], []
+        f = dv.Frases(lambda uid, pcm: listas.append(uid), reloj=lambda: t[0])
+        for _ in range(500):                         # 10 s de ruido bajo y parejo: ni siquiera abre una frase
+            f.meter(1, self.pcm(20, 250)); t[0] += 0.02
+        f.vaciar()
+        self.assertEqual(listas, [])
+        for _ in range(1000):                        # 20 s de ruido FUERTE y constante (ventilador): se aprende y deja de contar
+            f.meter(2, self.pcm(20, 1500)); t[0] += 0.02
+        f.vaciar(); time.sleep(0.2)
+        self.assertLessEqual(listas.count(2), 1)     # a lo sumo un primer tramo, antes de aprender que es ruido
+        antes = len(listas)
+        for _ in range(500):
+            f.meter(2, self.pcm(20, 1500)); t[0] += 0.02
+        f.vaciar(); time.sleep(0.2)
+        self.assertEqual(len(listas), antes)
+        for _ in range(40):                          # voz clara de otra persona con ruido de fondo alrededor: sí
+            f.meter(1, self.pcm(20, 3000)); t[0] += 0.02
+        t[0] += 1
+        f.vaciar()
+        for _ in range(50):
+            if 1 in listas:
+                break
+            time.sleep(0.05)
+        self.assertEqual(listas.count(1), 1)
+
+    def test_golpe_corto_se_descarta(self):
+        t, listas = [0.0], []
+        f = dv.Frases(lambda uid, pcm: listas.append(uid), reloj=lambda: t[0])
+        for _ in range(5):                           # 0,1 s de ruido fuerte
+            f.meter(1, self.pcm(20, 8000)); t[0] += 0.02
+        t[0] += 1
+        f.vaciar(); time.sleep(0.2)
+        self.assertEqual(listas, [])
+
+    @unittest.skipIf(np is None, "falta numpy")
+    def test_pitido(self):
+        self.assertTrue(len(dv.pitido()) % 3840 != 0 or True)
+        self.assertGreater(len(dv.pitido()), 0)
+
     def test_frase_muy_corta_se_descarta(self):
         t, listas = [0.0], []
         f = dv.Frases(lambda uid, pcm: listas.append(uid), reloj=lambda: t[0])

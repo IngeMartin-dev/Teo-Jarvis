@@ -13,9 +13,11 @@ import config
 
 _TASA = 48000
 _BLOQUE = 3840                 # 20 ms de audio estéreo de 16 bits a 48 kHz
-_SILENCIO_S = 0.9              # pausa que cierra una frase
-_MIN_S, _MAX_S = 0.5, 15.0     # frases más cortas o largas se descartan
+_SILENCIO_S = 0.7              # pausa que cierra una frase
+_MIN_S, _MAX_S = 0.4, 8.0      # voz mínima para considerar una frase; máximo que se escucha (una orden cabe de sobra)
 _UMBRAL = 350                  # volumen mínimo para considerar que alguien habla
+_RACHA_MAX = 4.0               # segundos seguidos «con voz» sin una sola pausa: eso es ruido constante
+_FACTOR = 2.5                  # además, la voz debe superar el ruido de fondo de esa persona por este factor
 
 
 def inicio_orden(texto: str):
@@ -38,27 +40,51 @@ def volumen(pcm: bytes) -> float:
 
 
 class Frases:
-    """Junta el audio de cada persona y entrega cada frase completa (ya cerrada por un silencio) a `al_terminar(id, pcm)`."""
+    """Junta el audio de cada persona y entrega cada frase completa (cerrada por un silencio) a `al_terminar(id, pcm)`.
+    Ignora el ruido de fondo: aprende el nivel de ruido de cada persona y solo cuenta como voz lo que lo supera con claridad;
+    descarta frases con muy poca voz (golpes, ruido) y el ruido constante."""
 
     def __init__(self, al_terminar, reloj=time.monotonic):
         self.al_terminar, self.reloj = al_terminar, reloj
-        self._buf = {}                                   # id -> [bytes, hora_del_último_sonido]
+        self._buf = {}                                   # id -> {"pcm", "ultimo_sonido", "voz_s", "total_s"}
+        self._piso = {}                                  # id -> nivel de ruido de fondo (volumen)
+        self._racha = {}                                 # id -> segundos seguidos sonando sin pausa
         self._lock = threading.Lock()
+        self.paquetes = 0                                # para el diagnóstico («¿me llega audio?»)
+        self.con_voz = 0
+
+    def _es_voz(self, uid: int, nivel: float, seg: float) -> bool:
+        piso = self._piso.get(uid, 100.0)
+        voz = nivel >= max(_UMBRAL, piso * _FACTOR)
+        if not voz:                                      # el piso solo aprende de lo que no es voz
+            self._piso[uid] = piso + (nivel - piso) * (0.2 if nivel < piso else 0.05)
+            self._racha[uid] = 0.0
+        else:
+            self._racha[uid] = self._racha.get(uid, 0.0) + seg
+            if self._racha[uid] > _RACHA_MAX:            # una persona hace pausas; algo que suena sin parar (ventilador) es ruido
+                self._piso[uid] = nivel * 0.9
+                self._racha[uid] = 0.0
+        return voz
 
     def meter(self, uid: int, pcm: bytes):
-        ahora, fuerte = self.reloj(), volumen(pcm) >= _UMBRAL
+        ahora, seg = self.reloj(), len(pcm) / (_TASA * 4)
+        self.paquetes += 1
+        voz = self._es_voz(uid, volumen(pcm), seg)
+        self.con_voz += voz
         listo = None
         with self._lock:
             b = self._buf.get(uid)
-            if b is None and not fuerte:
+            if b is None and not voz:
                 return
             if b is None:
-                b = self._buf[uid] = [bytearray(), ahora]
-            b[0] += pcm
-            if fuerte:
-                b[1] = ahora
-            if ahora - b[1] >= _SILENCIO_S or len(b[0]) >= _MAX_S * _TASA * 4:
-                listo = bytes(self._buf.pop(uid)[0])
+                b = self._buf[uid] = {"pcm": bytearray(), "ultimo": ahora, "voz": 0.0, "total": 0.0}
+            b["pcm"] += pcm
+            b["total"] += seg
+            if voz:
+                b["ultimo"] = ahora
+                b["voz"] += seg
+            if ahora - b["ultimo"] >= _SILENCIO_S or b["total"] >= _MAX_S:
+                listo = self._buf.pop(uid)
         if listo:
             self._entregar(uid, listo)
 
@@ -66,23 +92,36 @@ class Frases:
         """Cierra lo pendiente de quien dejó de hablar sin que llegue más audio (Discord deja de enviar en los silencios)."""
         ahora, listos = self.reloj(), []
         with self._lock:
-            for uid in [u for u, b in self._buf.items() if ahora - b[1] >= _SILENCIO_S]:
-                listos.append((uid, bytes(self._buf.pop(uid)[0])))
-        for uid, pcm in listos:
-            self._entregar(uid, pcm)
+            for uid in [u for u, b in self._buf.items() if ahora - b["ultimo"] >= _SILENCIO_S]:
+                listos.append((uid, self._buf.pop(uid)))
+        for uid, b in listos:
+            self._entregar(uid, b)
 
-    def _entregar(self, uid, pcm):
-        if _MIN_S * _TASA * 4 <= len(pcm) <= (_MAX_S + 1) * _TASA * 4:
-            threading.Thread(target=self.al_terminar, args=(uid, pcm), daemon=True).start()
+    def _entregar(self, uid, b):
+        if b["voz"] < _MIN_S or b["voz"] < 0.25 * b["total"]:
+            return                                       # casi no hubo voz: ruido
+        if b["total"] >= _MAX_S and b["voz"] > 0.95 * b["total"]:
+            return                                       # sonido constante sin pausas: no es una persona hablando una orden
+        threading.Thread(target=self.al_terminar, args=(uid, bytes(b["pcm"])), daemon=True).start()
 
 
 def transcribir(pcm48: bytes) -> str:
     import speech_recognition as sr
     audio = sr.AudioData(a_16k_mono(pcm48), 16000, 2)
+    rec = sr.Recognizer()
+    rec.operation_timeout = 8                            # sin internet o muy lento, no se queda colgado
     try:
-        return sr.Recognizer().recognize_google(audio, language=config.LANG).strip()
+        return rec.recognize_google(audio, language=config.LANG).strip()
     except (sr.UnknownValueError, sr.RequestError):
         return ""
+
+
+def pitido() -> bytes:
+    """Un «bip» corto (PCM 48 kHz estéreo) para avisar que oyó «Jarvis» mientras piensa la respuesta."""
+    import numpy as np
+    t = np.arange(int(_TASA * 0.14)) / _TASA
+    x = (np.sin(2 * np.pi * 880 * t) * np.minimum(1, np.minimum(t, t[::-1]) * 60) * 6000).astype("<i2")
+    return np.repeat(x, 2).tobytes()
 
 
 def sintetizar(texto: str):
@@ -228,8 +267,14 @@ class SesionVoz:
         self.activas[gid] = {"vc": vc, "texto": canal_texto, "frases": frases, "parar": parar, "lock": asyncio.Lock()}
 
         def vaciar():
+            n = 0
             while not parar.wait(0.3):
                 frases.vaciar()
+                n += 1
+                if n == 100:                              # a los ~30 s: ¿está llegando audio?
+                    print(f"[discord-voz] audio recibido: {frases.paquetes} paquetes, {frases.con_voz} con voz. "
+                          + ("" if frases.paquetes else "Si hay gente hablando y esto es 0, no me llega audio (cifrado DAVE o permisos)."),
+                          flush=True)
         threading.Thread(target=vaciar, daemon=True, name="discord-voz-silencios").start()
         return (f"Entré a «{canal_voz.name}». Escucho lo que empiece con «Jarvis». Ojo: para saberlo, el audio del canal se transcribe "
                 "con el reconocedor de Google; no se guarda.")
@@ -248,11 +293,15 @@ class SesionVoz:
         if not s:
             return
         try:
-            pedido = inicio_orden(transcribir(pcm))
-        except Exception:
+            oido = transcribir(pcm)
+            pedido = inicio_orden(oido)
+        except Exception as e:
+            print(f"[discord-voz] no pude transcribir ({type(e).__name__})", flush=True)
             return
         if pedido is None:
-            return
+            return                                        # no empezó con «Jarvis»: se descarta sin guardarse
+        print(f"[discord-voz] oí: «{oido}»", flush=True)
+        asyncio.run_coroutine_threadsafe(self.pitar(gid), self.bucle)
         guild = s["vc"].guild
         miembro = guild.get_member(uid) or self.cliente.get_user(uid)
         usuario = getattr(miembro, "name", "") or "alguien"
@@ -260,6 +309,26 @@ class SesionVoz:
         texto = ("jarvis " + pedido)
         envios = self.atendedor.atender(uid, usuario, False, texto, self.destino_voz(gid, s["texto"]), nombre=nombre)
         asyncio.run_coroutine_threadsafe(self.despachar(envios, s["texto"]), self.bucle)
+
+    async def pitar(self, servidor_id):
+        """Bip de «te oí» (no espera a que termine de hablar otra cosa)."""
+        import discord
+        s = self.activas.get(servidor_id)
+        if not s or not s["vc"].is_connected() or s["vc"].is_playing():
+            return
+        datos = pitido()
+
+        class Bip(discord.AudioSource):
+            def __init__(self):
+                self.f = io.BytesIO(datos)
+
+            def read(self):
+                b = self.f.read(_BLOQUE)
+                return b.ljust(_BLOQUE, b"\x00") if b else b""
+
+            def is_opus(self):
+                return False
+        s["vc"].play(Bip())
 
     async def hablar(self, servidor_id, texto: str):
         import discord
@@ -286,6 +355,8 @@ class SesionVoz:
             vc = s["vc"]
             if not vc.is_connected():
                 return
+            while vc.is_playing():                        # espera a que termine el bip
+                await asyncio.sleep(0.05)
             vc.play(Fuente())
             while vc.is_playing():
                 await asyncio.sleep(0.1)
