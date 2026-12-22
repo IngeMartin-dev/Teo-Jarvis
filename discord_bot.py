@@ -10,7 +10,7 @@ El envío de mensajes A otras personas o canales es aparte: tools_discord.py.
 import asyncio, re, threading, time, unicodedata
 import collections
 import config, llm_texto, notificaciones
-from discord_voz import SesionVoz, comando_voz, buscar_canal
+from discord_voz import SesionVoz, comando_voz, buscar_canal, mas_poblado
 
 DestinoVoz = collections.namedtuple("DestinoVoz", "servidor texto")   # contestar hablando en la llamada (y por escrito en `texto`)
 
@@ -301,8 +301,11 @@ def _conectar(token: str, atendedor: Atendedor):
                 canal_voz = buscar_canal(list(msg.guild.voice_channels) + list(msg.guild.stage_channels), cmd[1])
                 falta = f"No encuentro un canal de voz «{cmd[1]}» (o hay varios parecidos)."
             else:
-                canal_voz = msg.author.voice.channel if getattr(msg.author, "voice", None) else None
-                falta = "Entra primero a un canal de voz, o dime cuál: «jarvis únete a Sala 1»."
+                # Sin nombre: donde estés tú; si no estás en voz, el canal con más gente (a igual cantidad, el primero)
+                canal_voz = msg.author.voice.channel if getattr(msg.author, "voice", None) and msg.author.voice else None
+                canal_voz = canal_voz or mas_poblado(sorted(list(msg.guild.voice_channels) + list(msg.guild.stage_channels),
+                                                            key=lambda c: c.position))
+                falta = "No hay nadie en ningún canal de voz. Entra a uno, o dime cuál: «jarvis únete a Sala 1»."
             if canal_voz is None:
                 await mandar(msg.channel, falta)
             elif dueno:

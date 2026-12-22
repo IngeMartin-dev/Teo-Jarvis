@@ -40,6 +40,17 @@ class TestComandos(unittest.TestCase):
         self.assertIsNone(dv.buscar_canal(cs, "ga"))      # ambiguo
         self.assertIsNone(dv.buscar_canal(cs, "nada"))
 
+    def test_mas_poblado(self):
+        class M:
+            def __init__(self, bot=False): self.bot = bot
+
+        class V(Canal):
+            def __init__(self, n, miembros): super().__init__(n); self.members = miembros
+        vacio, uno, dos, otros_dos = V("a", []), V("b", [M()]), V("c", [M(), M()]), V("d", [M(), M()])
+        self.assertIs(dv.mas_poblado([vacio, uno, dos, otros_dos]), dos)       # el de más gente; empate: el primero
+        self.assertIs(dv.mas_poblado([V("x", [M(True), M(True)]), uno]), uno)  # los bots no cuentan
+        self.assertIsNone(dv.mas_poblado([vacio, V("y", [M(True)])]))
+
     def test_inicio_orden(self):
         self.assertEqual(dv.inicio_orden("Jarvis, abre Chrome"), "abre Chrome")
         self.assertEqual(dv.inicio_orden("oye yarvis hola"), "hola")

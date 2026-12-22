@@ -183,6 +183,13 @@ def buscar_canal(canales, nombre: str):
     return None
 
 
+def mas_poblado(canales):
+    """El canal de voz con más personas (sin contar bots); si hay empate, el primero. None si todos están vacíos."""
+    con_gente = [(sum(1 for m in c.members if not getattr(m, "bot", False)), c) for c in canales]
+    con_gente = [x for x in con_gente if x[0] > 0]
+    return max(con_gente, key=lambda x: x[0])[1] if con_gente else None    # max devuelve el primero en caso de empate
+
+
 # ------------------------------ sesión de voz (necesita discord.py + discord-ext-voice-recv) ------------------------------
 class SesionVoz:
     """Una conexión de voz por servidor: escucha a cada persona, entiende «Jarvis, …» y contesta hablando."""
