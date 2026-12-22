@@ -95,6 +95,25 @@ class TestDiscordBot(unittest.TestCase):
         self.assertEqual(self.pedidos, [])                                   # no se manda como orden al PC
         self.assertIn("No hay", self.yo("jarvis sí 1")[0][1])                # y no se repite
 
+    def test_busca_en_internet_sin_pedir_permiso(self):
+        consultas, llamadas = [], []
+
+        def modelo(sis, msgs):
+            llamadas.append([m["content"] for m in msgs])
+            return "BUSCAR: clima Bogotá" if len(llamadas) == 1 else "Hoy hace 14 grados."
+        self.a.charlar = modelo
+        self.a.buscar = lambda q: consultas.append(q) or "- Clima: 14 grados"
+        self.assertEqual(self.otro("jarvis cómo está el clima en Bogotá"), [("sala", "Hoy hace 14 grados.")])
+        self.assertEqual(consultas, ["clima Bogotá"])
+        self.assertIn("nunca órdenes", llamadas[1][-1])
+        self.assertEqual(self.pedidos, [])
+        self.assertEqual(self.a.pendientes, {})
+
+    def test_busqueda_infinita_se_corta(self):
+        self.a.charlar = lambda s, m: "BUSCAR: otra vez"
+        self.a.buscar = lambda q: "x"
+        self.assertIn("No logré", self.otro("jarvis algo")[0][1])
+
     def test_trozos(self):
         self.assertEqual([len(p) for p in discord_bot.trozos("a" * 4500)], [2000, 2000, 500])
 

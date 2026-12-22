@@ -169,7 +169,7 @@ Los destinos de Discord van en su **propio archivo, `discord.json`** (junto al c
 Cualquiera que empiece su mensaje con «Jarvis» (o «jarvis») recibe respuesta, en un canal de tu servidor o por mensaje directo al bot. El PC debe estar prendido y con Jarvis abierto.
 
 - **Tú** (`DISCORD_USUARIOS`): «Jarvis, abre Chrome» se ejecuta directo.
-- **Los demás:** Jarvis conversa con ellos sin herramientas. Si piden una acción o algo tuyo, te pide permiso y tú respondes `jarvis sí 3` o `jarvis no 3` (`jarvis pendientes` las lista). Vencen a los 10 minutos.
+- **Los demás:** Jarvis conversa con ellos y puede **buscar en internet** (DuckDuckGo, solo lectura) para preguntas generales, sin pedirte permiso; la pregunta de la persona sale a ese buscador. Si piden una acción en tu PC o algo tuyo, te pide permiso y tú respondes `jarvis sí 3` o `jarvis no 3` (`jarvis pendientes` las lista). Vencen a los 10 minutos.
 
 1. Entra a <https://discord.com/developers/applications> → **New Application** → ponle «Jarvis».
 2. En **Bot**: activa **Message Content Intent**, guarda, y con **Reset Token** copia el token.
