@@ -120,3 +120,51 @@ class TestDiscordBot(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestRecados(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.t = 1000.0
+        self.a = discord_bot.Atendedor(lambda t: "hecho", usuarios={USUARIO}, charlar=lambda s, m: "PERMISO",
+                                       avisar=lambda *a: None, reloj=lambda: self.t, archivo_dueno=Path(self.tmp.name) / "d.txt")
+
+    def test_recado_se_entiende(self):
+        from discord_voz import recado
+        self.assertEqual(recado("dile a Juan Pérez que llegue temprano"), ("Juan Pérez", "llegue temprano"))
+        self.assertEqual(recado("avísale a @pepe: ya voy"), ("pepe", "ya voy"))
+        self.assertIsNone(recado("abre chrome"))
+        self.assertIsNone(recado("dile a Juan"))
+
+    def test_dueno_manda_recado_directo(self):
+        r = self.a.atender(YO, USUARIO, False, "jarvis dile a Pepe que es un crack", "sala", "Martincho316")
+        self.assertEqual(r[0][0], discord_bot.Atendedor.ACCION)
+        d = r[0][1]["accion"]["decir"]
+        self.assertEqual((d["para"], d["texto"], d["de"]), ("Pepe", "es un crack", "Martincho316"))
+
+    def test_otro_necesita_permiso_para_un_recado(self):
+        r = self.a.atender(OTRO, "pepe", False, "jarvis dile a Luis que hola", "sala", "Pepe")
+        self.assertEqual([d for d, _ in r], ["sala", discord_bot.Atendedor.DUENO])
+        self.assertIn("dile a Luis que hola", r[1][1])
+        n = min(self.a.pendientes)
+        self.assertEqual(self.a.pendientes[n]["accion"]["decir"]["de"], "Pepe")
+        r = self.a.atender(YO, USUARIO, False, f"jarvis sí {n}", "md")
+        self.assertEqual(r[0][0], discord_bot.Atendedor.ACCION)
+
+    def test_buscar_personas(self):
+        from types import SimpleNamespace as N
+        from discord_voz import buscar_personas, lista_nombres
+        m = [N(name="pepe01", display_name="Pepe", global_name=None, bot=False),
+             N(name="pepito", display_name="Pepito", global_name=None, bot=False),
+             N(name="bot", display_name="Pepe", global_name=None, bot=True)]
+        self.assertEqual([x.name for x in buscar_personas(m, "pepe")], ["pepe01"])        # la exacta gana
+        self.assertEqual(len(buscar_personas(m, "pep")), 2)
+        self.assertEqual(buscar_personas(m, "nadie"), [])
+        self.assertEqual(lista_nombres(["A", "B", "C"]), "A, B y C")
+        self.assertEqual(lista_nombres([]), "nadie")
+
+    def test_quienes_estan(self):
+        from discord_voz import comando_voz
+        for f in ("quién está en la llamada", "quiénes están", "quien habla", "quién hay en la llamada"):
+            self.assertEqual(comando_voz(f), ("quienes", ""), f)
+        self.assertIsNone(comando_voz("quién es Messi"))

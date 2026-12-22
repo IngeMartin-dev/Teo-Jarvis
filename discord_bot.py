@@ -10,7 +10,7 @@ El envío de mensajes A otras personas o canales es aparte: tools_discord.py.
 import asyncio, re, threading, time, unicodedata
 import collections
 import config, llm_texto, notificaciones
-from discord_voz import SesionVoz, comando_voz, buscar_canal, mas_poblado
+from discord_voz import SesionVoz, comando_voz, buscar_canal, mas_poblado, recado, buscar_personas, lista_nombres
 
 DestinoVoz = collections.namedtuple("DestinoVoz", "servidor texto")   # contestar hablando en la llamada (y por escrito en `texto`)
 
@@ -111,7 +111,16 @@ class Atendedor:
         if es_bot or pedido is None:
             return []
         self._vencer()
-        if self.es_dueno(autor_id, usuario):
+        dueno = self.es_dueno(autor_id, usuario)
+        r = recado(pedido)
+        if r:                                           # «dile a Juan que...»: lo envía quien conoce Discord
+            de = limpiar(nombre or usuario or getattr(config, "USUARIO_NOMBRE", "alguien"))[:40]
+            accion = {"decir": {"para": limpiar(r[0]), "texto": limpiar(r[1]), "de": de}}
+            if dueno:
+                self._recordar_dueno(autor_id)
+                return [(self.ACCION, {"canal": canal, "accion": accion, "usuario": de})]
+            return self._de_otro(str(autor_id), limpiar(usuario or "alguien"), limpiar(pedido), canal, de, accion=accion)
+        if dueno:
             self._recordar_dueno(autor_id)
             return self._del_dueno(pedido, canal)
         return self._de_otro(str(autor_id), limpiar(usuario or "alguien"), limpiar(pedido), canal, limpiar(nombre or usuario or "alguien")[:40])
@@ -258,7 +267,7 @@ def _conectar(token: str, atendedor: Atendedor):
 
         voz = None
 
-        async def despachar(envios, canal):
+        async def despachar(envios, canal, mencionar=None):
             for destino, texto in envios:
                 if destino == Atendedor.DUENO:
                     await avisar_dueno(texto, canal)
@@ -268,11 +277,58 @@ def _conectar(token: str, atendedor: Atendedor):
                     if getattr(config, "DISCORD_VOZ_ESCRIBE", False):     # por defecto, lo que dice en la llamada no se escribe en el chat
                         await mandar(destino.texto, "🎙 " + texto)
                     await voz.hablar(destino.servidor, texto)
+                elif mencionar is not None and destino is canal and getattr(destino, "guild", None):
+                    # en un servidor, se le contesta mencionando a quien escribió (y solo a esa persona)
+                    await mandar(destino, f"{mencionar.mention} {texto}",
+                                 allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[mencionar]))
                 else:
                     await mandar(destino, texto)
 
+        async def decir(p, d):
+            """«dile a Fulano que...»: se lo dice por voz si está en la llamada conmigo; si no, lo menciona por escrito."""
+            canal = p["canal"]
+            en_voz = isinstance(canal, DestinoVoz)
+            canal_texto = canal.texto if en_voz else canal
+            guild = cliente.get_guild(canal.servidor) if en_voz else getattr(canal, "guild", None)
+
+            async def avisa(texto):
+                await despachar([(canal, texto)], canal_texto)
+
+            if guild is None:
+                await avisa("Los recados solo los puedo dar en un servidor.")
+                return
+            mencion = re.fullmatch(r"<@!?(\d+)>", d["para"].strip())
+            if mencion:
+                persona = guild.get_member(int(mencion.group(1)))
+                cand = [persona] if persona and persona != cliente.user else []
+            else:
+                cand = [m for m in buscar_personas(guild.members, d["para"]) if m != cliente.user]
+                if not cand:
+                    try:                                   # los que no están en memoria: se le pregunta a Discord
+                        cand = [m for m in buscar_personas(await guild.query_members(query=d["para"][:32], limit=10), d["para"])
+                                if m != cliente.user]
+                    except Exception:
+                        pass
+            if not cand:
+                await avisa(f"No encuentro a nadie llamado «{d['para']}» en este servidor.")
+                return
+            if len(cand) > 1:
+                await avisa("Hay varias personas así: " + lista_nombres([m.display_name for m in cand[:5]]) + ". Dime cuál, por su usuario.")
+                return
+            persona = cand[0]
+            canal_mio = voz.canal_de(guild.id)
+            if en_voz and canal_mio is not None and persona in getattr(canal_mio, "members", []):
+                await voz.hablar(guild.id, f"{persona.display_name}, {d['de']} te manda a decir: {d['texto']}")
+            else:
+                await mandar(canal_texto, f"{persona.mention} {d['de']} te manda a decir: «{d['texto']}»",
+                             allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[persona]))
+            await avisa(f"Listo, se lo dije a {persona.display_name}.")
+
         async def ejecutar_accion(p):
             """Una solicitud de otra persona que autorizaste y no es una orden al PC."""
+            if "decir" in p["accion"]:
+                await decir(p, p["accion"]["decir"])
+                return
             canal = p["canal"]
             canal_texto = canal.texto if isinstance(canal, DestinoVoz) else canal
             canal_voz = cliente.get_channel(p["accion"]["unirse"])
@@ -294,6 +350,11 @@ def _conectar(token: str, atendedor: Atendedor):
                 atendedor._recordar_dueno(msg.author.id)
             if msg.guild is None:
                 await mandar(msg.channel, "Las llamadas de voz son de los servidores; pídemelo desde uno.")
+                return True
+            if cmd[0] == "quienes":
+                gente = voz.presentes(msg.guild.id)
+                await mandar(msg.channel, f"En la llamada estamos: {lista_nombres(gente)}." if voz.canal_de(msg.guild.id)
+                             else "No estoy en ninguna llamada.")
                 return True
             if cmd[0] == "salir":
                 await mandar(msg.channel, await voz.salir(msg.guild.id) if dueno else f"Solo {jefe} puede pedirme que salga de la llamada.")
@@ -337,7 +398,7 @@ def _conectar(token: str, atendedor: Atendedor):
                 async with msg.channel.typing():
                     envios = await asyncio.to_thread(atendedor.atender, msg.author.id, msg.author.name, False,
                                                      msg.content, msg.channel, msg.author.display_name)
-                await despachar(envios, msg.channel)
+                await despachar(envios, msg.channel, msg.author)
             except discord.HTTPException as e:
                 atendedor.escribir("Jarvis", f"No pude responder en Discord (error {e.status}); revisa los permisos del bot.")
 

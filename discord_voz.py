@@ -266,9 +266,43 @@ def norm(x: str) -> str:
     return " ".join("".join(c for c in unicodedata.normalize("NFD", x.lower()) if unicodedata.category(c) != "Mn").split())
 
 
+_QUIENES = re.compile(r"^qui[eé]n(?:es)?\s+(?:est[aá]n?|hay|anda|habla(?:n)?|me\s+escucha|m[aá]s\s+hay)\b", re.I)
+_RECADO = re.compile(r"^(?:d[ií]le|d[ií]gale|d[ií]cele|d[ií]selo|av[ií]sale|cu[eé]ntale|escr[ií]bele|hazle\s+saber|mand[aá]le\s+a\s+decir)"
+                     r"\s+(?:a\s+)?(.{1,40}?)\s*(?:\bque\b|:)\s*(.+)$", re.I | re.S)
+_MAX_RECADO = 300
+
+
+def recado(pedido: str):
+    """«dile a Juan que llegue temprano» -> ('Juan', 'llegue temprano'); None si no es un recado."""
+    m = _RECADO.match((pedido or "").strip())
+    if not m:
+        return None
+    para, texto = m.group(1).strip(" ,.@"), " ".join(m.group(2).split())[:_MAX_RECADO]
+    return (para, texto) if para and texto else None
+
+
+def buscar_personas(miembros, nombre: str) -> list:
+    """Las personas (no bots) cuyo usuario o apodo coincide con `nombre`: las exactas si las hay; si no, las que lo contienen."""
+    q = norm(nombre.lstrip("@"))
+    if not q:
+        return []
+    cand = [m for m in miembros if not getattr(m, "bot", False)]
+    nombres = lambda m: [norm(getattr(m, a, "") or "") for a in ("name", "display_name", "global_name")]
+    exactas = [m for m in cand if q in nombres(m)]
+    return exactas or [m for m in cand if any(q in n for n in nombres(m))]
+
+
+def lista_nombres(nombres) -> str:
+    n = [x for x in nombres if x]
+    return "nadie" if not n else n[0] if len(n) == 1 else ", ".join(n[:-1]) + " y " + n[-1]
+
+
 def comando_voz(pedido: str):
-    """('unirse', nombre_del_canal_o_'') / ('salir', '') si la orden es unirse o salir de una llamada; si no, None."""
+    """('unirse', nombre_del_canal_o_'') / ('salir', '') / ('quienes', '') si la orden es unirse, salir o preguntar quién está
+    en la llamada; si no, None."""
     pedido = (pedido or "").strip(" .,!¡¿?")
+    if _QUIENES.match(norm(pedido)):
+        return ("quienes", "")
     m = _UNIRSE.match(pedido)
     if m:
         resto = m.group(1)
@@ -413,8 +447,26 @@ class SesionVoz:
         usuario = getattr(miembro, "name", "") or "alguien"
         nombre = getattr(miembro, "display_name", "") or usuario
         texto = ("jarvis " + pedido)
-        envios = self.atendedor.atender(uid, usuario, False, texto, self.destino_voz(gid, s["texto"]), nombre=nombre)
+        gente = self.presentes(gid)
+        destino = self.destino_voz(gid, s["texto"])
+        cmd = comando_voz(pedido)
+        if cmd and cmd[0] == "quienes":
+            envios = [(destino, f"{nombre}, te oigo. En la llamada estamos: {lista_nombres(gente)}.")]
+        else:
+            envios = self.atendedor.atender(uid, usuario, False, texto, destino, nombre=nombre)
+            if len(gente) > 1:                            # con varias personas, se dirige por su nombre a quien le habló
+                envios = [(d, f"{nombre}, {t}" if d is destino else t) for d, t in envios]
         asyncio.run_coroutine_threadsafe(self.despachar(envios, s["texto"]), self.bucle)
+
+    def canal_de(self, gid):
+        """El canal de voz donde estoy en ese servidor, o None."""
+        s = self.activas.get(gid)
+        return getattr(s["vc"], "channel", None) if s else None
+
+    def presentes(self, gid) -> list:
+        """Nombres de las personas (no bots) que están en la llamada."""
+        canal = self.canal_de(gid)
+        return [m.display_name for m in getattr(canal, "members", []) if not getattr(m, "bot", False)]
 
     @staticmethod
     def cifrado_listo(vc) -> bool:
