@@ -265,7 +265,8 @@ def _conectar(token: str, atendedor: Atendedor):
                 elif destino == Atendedor.ACCION:
                     await ejecutar_accion(texto)
                 elif isinstance(destino, DestinoVoz):
-                    await mandar(destino.texto, "🎙 " + texto)
+                    if getattr(config, "DISCORD_VOZ_ESCRIBE", False):     # por defecto, lo que dice en la llamada no se escribe en el chat
+                        await mandar(destino.texto, "🎙 " + texto)
                     await voz.hablar(destino.servidor, texto)
                 else:
                     await mandar(destino, texto)

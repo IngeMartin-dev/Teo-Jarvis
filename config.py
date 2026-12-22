@@ -153,6 +153,8 @@ DISCORD_BOT_TOKEN = os.getenv("DISCORD_BOT_TOKEN", "")
 DISCORD_USUARIOS = os.getenv("DISCORD_USUARIOS", "") or "martincho316._02875"   # dueño(s): usuario o ID; los demás necesitan tu permiso
 # True = mientras Jarvis esté en una llamada de voz de Discord, el Jarvis del PC NO escucha tu micrófono (si no, los dos contestan a la vez)
 DISCORD_PAUSAR_VOZ_PC = True
+# True = además de decirlo en la llamada, Jarvis escribe en el chat lo que responde por voz (por defecto solo lo dice)
+DISCORD_VOZ_ESCRIBE = False
 # Control del PC desde el celular («Martín, en el computador…»): misma clave secreta (24+ caracteres) en el .env del PC y del celular
 PC_REMOTO_CLAVE = os.getenv("PC_REMOTO_CLAVE", "")
 PC_REMOTO_SERVIDOR = os.getenv("PC_REMOTO_SERVIDOR", "https://ntfy.sh")
