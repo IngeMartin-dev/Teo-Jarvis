@@ -267,7 +267,7 @@ def norm(x: str) -> str:
 
 
 _QUIENES = re.compile(r"^qui[eé]n(?:es)?\s+(?:est[aá]n?|hay|anda|habla(?:n)?|me\s+escucha|m[aá]s\s+hay)\b", re.I)
-_RECADO = re.compile(r"^(?:d[ií]le|d[ií]gale|d[ií]cele|d[ií]selo|av[ií]sale|cu[eé]ntale|escr[ií]bele|hazle\s+saber|mand[aá]le\s+a\s+decir)"
+_RECADO = re.compile(r"^(?:d[ií]le|d[ií]gale|d[ií]cele|d[ií]selo|av[ií]sale|cu[eé]ntale|escr[ií]bele|hazle\s+saber|m[aá]ndale(?:\s+a\s+decir)?)"
                      r"\s+(?:a\s+)?(.{1,40}?)\s*(?:\bque\b|:)\s*(.+)$", re.I | re.S)
 _MAX_RECADO = 300
 

@@ -10,7 +10,7 @@ El envío de mensajes A otras personas o canales es aparte: tools_discord.py.
 import asyncio, re, threading, time, unicodedata
 import collections
 import config, energia, llm_texto, notificaciones
-from discord_voz import SesionVoz, comando_voz, buscar_canal, mas_poblado, recado, buscar_personas, lista_nombres
+from discord_voz import SesionVoz, comando_voz, buscar_canal, mas_poblado, recado, buscar_personas, lista_nombres, norm
 
 DestinoVoz = collections.namedtuple("DestinoVoz", "servidor texto")   # contestar hablando en la llamada (y por escrito en `texto`)
 
@@ -111,6 +111,12 @@ def _enviar_whatsapp(contacto: str, mensaje: str) -> str:
     return tools_pc.enviar_whatsapp(contacto, mensaje)
 
 
+# Contestar un recado que le dejaron a Jarvis para el dueño: «jarvis dile que…» (sin nombre: a quien te escribió, por la respuesta o el último)
+_RESPONDER = re.compile(r"^(?:d[ií]le|d[ií]gale|resp[oó]ndele|cont[eé]stale|av[ií]sale|escr[ií]bele)\s+(?:a\s+(?:[eé]l|ella|esa\s+persona)\s+)?(?:\bque\b|:)\s*(.+)$",
+                        re.I | re.S)
+_REENVIOS_HORA = 10                # recados por hora que una misma persona puede dejarte
+
+
 _BUSCAR = re.compile(r"^\s*BUSCAR:\s*(.+)", re.S)
 _BUSQUEDAS = 2                     # máximo de búsquedas por pregunta
 _MEMORIA_S, _TURNOS = 1800, 6      # cuánto recuerda a cada persona y cuántos intercambios
@@ -168,6 +174,9 @@ class Atendedor:
         self.charlar = charlar or llm_texto.charlar      # modelo SIN herramientas: para los demás
         self.avisar = avisar or notificaciones.avisar_celular
         self.buscar = buscar or self._buscar_web
+        self.reenvios = {}                               # id del mensaje directo que te mandé -> quién lo dejó (para que le contestes)
+        self.ultimo_origen = None                        # el último que te dejó un recado
+        self._reenv_horas = {}                           # autor -> cuándo dejó recados
         self.libres = {"abrir": _abrir_app_publica, "google": _buscar_en_google, "whatsapp": _enviar_whatsapp}
         self._wa_horas = []                              # cuándo se mandaron WhatsApp a pedido de otros
         self.energia = energia                           # apagar/reiniciar/suspender (inyectable en las pruebas)
@@ -184,6 +193,16 @@ class Atendedor:
             self.dueno_id = ids[0] if ids else self._archivo.read_text().strip() or None
         except OSError:
             self.dueno_id = None                         # se aprende la primera vez que le escribas
+
+    def es_para_dueno(self, para: str, menciones=None) -> bool:
+        """¿«Martín», «Martincho»… o una @mención con su ID? (la persona a quien van dirigidos los recados que te llegan a ti)."""
+        if self.dueno_id and str(self.dueno_id) in {str(v) for v in (menciones or {}).values()} and para in (menciones or {}):
+            return True
+        nombres = {norm(x) for x in str(getattr(config, "DISCORD_NOMBRES_DUENO", "")).split(",") if x.strip()}
+        nombres.add(norm(getattr(config, "USUARIO_NOMBRE", "")))
+        nombres |= {norm(u.split(".")[0]) for u in self.usuarios if not u.isdigit()}
+        nombres.discard("")
+        return norm(para.lstrip("@")) in nombres
 
     def es_dueno(self, autor_id, usuario: str) -> bool:
         # Solo el nombre de usuario (único en Discord) o el ID; nunca el apodo visible, que cualquiera puede copiar.
@@ -202,14 +221,44 @@ class Atendedor:
             except OSError:
                 pass
 
-    def atender(self, autor_id, usuario: str, es_bot: bool, texto: str, canal, nombre: str = "", menciones=None) -> list:
-        """`menciones`: {nombre visible: id} de las personas @mencionadas (el texto ya trae sus nombres, no sus ID)."""
+    def atender(self, autor_id, usuario: str, es_bot: bool, texto: str, canal, nombre: str = "", menciones=None, responde_a=None) -> list:
+        """`responde_a`: el recado (de self.reenvios) al que contestas con la función «responder» de Discord. `menciones`: {nombre visible: id} de las personas @mencionadas (el texto ya trae sus nombres, no sus ID)."""
         pedido = orden(texto)
         if es_bot or pedido is None:
             return []
         self._vencer()
         dueno = self.es_dueno(autor_id, usuario)
+        if dueno and (rr := _RESPONDER.match(pedido)):    # «jarvis dile que…» a quien te dejó el recado: se copia tal cual
+            self._recordar_dueno(autor_id)
+            origen = responde_a or self.ultimo_origen
+            if not origen:
+                return [(canal, "No tengo a quién contestarle: nadie me ha dejado un recado para ti. Dime «jarvis dile a Fulano que…».")]
+            decir = {"para": origen["nombre"], "texto": rr.group(1).strip()[:1500], "de": nombre or usuario, "id": origen["autor_id"],
+                     "literal": True, "canal_origen": origen["canal"]}
+            return [(self.ACCION, {"canal": canal, "accion": {"decir": decir}, "usuario": nombre or usuario})]
         r = recado(pedido)
+        if r and not dueno and self.es_para_dueno(r[0], menciones):   # «dile a Martín que…»: te llega por mensaje directo, sin pedir permiso
+            de = limpiar(nombre or usuario or "alguien")[:40]
+            ahora = self.reloj()
+            if ahora - self._ultimo.get(str(autor_id), -_PAUSA) < _PAUSA:
+                return []
+            self._ultimo[str(autor_id)] = ahora
+            horas = [h for h in self._reenv_horas.get(str(autor_id), []) if ahora - h < 3600]
+            if len(horas) >= _REENVIOS_HORA:
+                return [(canal, f"Ya me dejaste varios recados para {getattr(config, 'USUARIO_NOMBRE', 'él')}; espera un rato.")]
+            self._reenv_horas[str(autor_id)] = horas + [ahora]
+            origen = {"autor_id": str(autor_id), "nombre": de, "usuario": limpiar(usuario or ""), "canal": canal}
+            self.ultimo_origen = origen
+            quien = de if not usuario or de == usuario else f"{de} (@{limpiar(usuario)})"
+            texto = (f"📨 **{quien}** te manda a decir:\n> {limpiar(r[1])}\n"
+                     "Contéstale respondiendo a este mensaje con «jarvis dile que …» (o solo «jarvis dile que …»).")
+            self.escribir("Jarvis", f"{quien} te manda a decir por Discord: «{limpiar(r[1])}»")
+            try:
+                self.avisar(f"{quien} te manda a decir: «{limpiar(r[1])}»", "Jarvis (Discord)")
+            except Exception:
+                pass
+            return [(self.DUENO, {"texto": texto, "origen": origen}),
+                    (canal, f"Listo, ya le envié tu mensaje a {getattr(config, 'USUARIO_NOMBRE', 'él')}.")]
         if r and not dueno and whatsapp_de(pedido):     # «dile a Juan por whatsapp que...» es un WhatsApp, no un recado de Discord
             r = None
         if r:                                           # «dile a Juan que...»: lo envía quien conoce Discord
@@ -411,29 +460,34 @@ def _conectar(token: str, atendedor: Atendedor):
         jefe = getattr(config, "USUARIO_NOMBRE", "mi usuario")
 
         async def mandar(destino, texto, **kw):
+            ultimo = None
             for t in trozos(texto):
-                await destino.send(t, **kw)
+                ultimo = await destino.send(t, **kw)
+            return ultimo
 
         async def avisar_dueno(texto, canal):
             """Por mensaje directo; si no se puede, en el mismo canal, mencionándote si ya se sabe quién eres."""
             uid = int(atendedor.dueno_id) if atendedor.dueno_id else None
             if uid:
                 try:
-                    await mandar(cliente.get_user(uid) or await cliente.fetch_user(uid), texto)
-                    return
+                    return await mandar(cliente.get_user(uid) or await cliente.fetch_user(uid), texto)
                 except discord.HTTPException:
                     pass
-                await mandar(canal, f"<@{uid}> {texto}",
-                             allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[discord.Object(uid)]))
-            else:
-                await mandar(canal, texto)
+                return await mandar(canal, f"<@{uid}> {texto}",
+                                    allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[discord.Object(uid)]))
+            return await mandar(canal, texto)
 
         voz = None
 
         async def despachar(envios, canal, mencionar=None):
             for destino, texto in envios:
                 if destino == Atendedor.DUENO:
-                    await avisar_dueno(texto, canal)
+                    if isinstance(texto, dict):                   # un recado para ti: se anota qué mensaje es, para que le contestes
+                        enviado = await avisar_dueno(texto["texto"], canal)
+                        if enviado is not None:
+                            atendedor.reenvios[enviado.id] = texto["origen"]
+                    else:
+                        await avisar_dueno(texto, canal)
                 elif destino == Atendedor.ACCION:
                     await ejecutar_accion(texto)
                 elif isinstance(destino, DestinoVoz):
@@ -464,6 +518,28 @@ def _conectar(token: str, atendedor: Atendedor):
 
             async def avisa(texto):
                 await despachar([(canal, texto)], canal_texto)
+
+            if d.get("literal"):
+                # Tu respuesta a quien te dejó un recado: se copia tal cual (sin prefijos ni filtros), donde él escribió.
+                uid, origen = int(d["id"]), d["canal_origen"]
+                try:
+                    if isinstance(origen, DestinoVoz):
+                        g = cliente.get_guild(origen.servidor)
+                        mio = voz.canal_de(origen.servidor)
+                        if g and mio is not None and any(m.id == uid for m in getattr(mio, "members", [])):
+                            await voz.hablar(origen.servidor, d["texto"])
+                        else:
+                            await mandar(origen.texto, f"<@{uid}> {d['texto']}",
+                                         allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[discord.Object(uid)]))
+                    elif getattr(origen, "guild", None):
+                        await mandar(origen, f"<@{uid}> {d['texto']}",
+                                     allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[discord.Object(uid)]))
+                    else:                                          # te escribió por mensaje directo: se le contesta ahí
+                        await mandar(origen, d["texto"])
+                    await avisa(f"Enviado a {d['para']}.")
+                except discord.HTTPException:
+                    await avisa(f"No pude enviarle el mensaje a {d['para']}.")
+                return
 
             if guild is None:
                 await avisa("Los recados solo los puedo dar en un servidor.")
@@ -579,9 +655,11 @@ def _conectar(token: str, atendedor: Atendedor):
                 cmd = comando_voz(pedido)
                 if cmd and await comando(msg, cmd):
                     return
+                ref = getattr(getattr(msg, "reference", None), "message_id", None)
                 async with msg.channel.typing():
                     envios = await asyncio.to_thread(atendedor.atender, msg.author.id, msg.author.name, False,
-                                                     texto, msg.channel, msg.author.display_name, menciones)
+                                                     texto, msg.channel, msg.author.display_name, menciones,
+                                                     atendedor.reenvios.get(ref) if ref else None)
                 await despachar(envios, msg.channel, msg.author)
             except discord.HTTPException as e:
                 atendedor.escribir("Jarvis", f"No pude responder en Discord (error {e.status}); revisa los permisos del bot.")

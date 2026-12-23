@@ -358,3 +358,68 @@ class TestLibres(unittest.TestCase):
         self.assertEqual(self.hechos, [])
         r = self.otro("jarvis borra mis archivos", autor=333)       # eso no es de los permitidos: modelo → PERMISO o charla
         self.assertEqual(self.hechos, [])
+
+
+class TestRecadosParaElDueno(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.t, self.avisos = 1000.0, []
+        self.a = discord_bot.Atendedor(lambda x: "ok", usuarios={USUARIO}, charlar=lambda s, m: "hola",
+                                       avisar=lambda *x: self.avisos.append(x), reloj=lambda: self.t,
+                                       archivo_dueno=Path(self.tmp.name) / "d.txt")
+
+    def otro(self, texto, autor=OTRO, usuario="pepe", nombre="Pepe", canal="sala", menciones=None):
+        self.t += 5
+        return self.a.atender(autor, usuario, False, texto, canal, nombre, menciones)
+
+    def test_dile_a_martin_te_llega_por_mensaje_directo_sin_permiso(self):
+        r = self.otro("jarvis dile a Martín que haga la tarea")
+        self.assertEqual([d for d, _ in r], [discord_bot.Atendedor.DUENO, "sala"])
+        dm = r[0][1]
+        self.assertIn("Pepe", dm["texto"])
+        self.assertIn("haga la tarea", dm["texto"])
+        self.assertEqual(dm["origen"]["autor_id"], str(OTRO))
+        self.assertIn("ya le envié", r[1][1])
+        self.assertEqual(self.a.pendientes, {})
+        self.assertEqual(len(self.avisos), 1)                      # también al celular
+
+    def test_otras_formas_de_llamarte(self):
+        for f in ("avísale a martincho que vengo", "mándale a decir a Martin que vengo"):
+            self.assertEqual(self.otro("jarvis " + f)[0][0], discord_bot.Atendedor.DUENO, f)
+
+    def test_por_mencion_con_tu_id(self):
+        self.a.dueno_id = "123"
+        r = self.otro("jarvis dile a @Fulano que hola", menciones={"Fulano": 123})
+        self.assertEqual(r[0][0], discord_bot.Atendedor.DUENO)
+
+    def test_a_otro_nombre_no_es_para_ti(self):
+        r = self.otro("jarvis dile a Luis que hola")
+        self.assertEqual(r[0][0], discord_bot.Atendedor.ACCION)
+
+    def test_contestas_citando_el_mensaje(self):
+        origen = self.otro("jarvis dile a Martín que haga la tarea")[0][1]["origen"]
+        r = self.a.atender(YO, USUARIO, False, "jarvis dile que ya la hago, tranquilo", "md", "Martín", None, origen)
+        self.assertEqual(r[0][0], discord_bot.Atendedor.ACCION)
+        d = r[0][1]["accion"]["decir"]
+        self.assertEqual((d["id"], d["texto"], d["literal"], d["canal_origen"]), (str(OTRO), "ya la hago, tranquilo", True, "sala"))
+
+    def test_contestas_sin_citar_al_ultimo(self):
+        self.otro("jarvis dile a Martín que hola")
+        d = self.a.atender(YO, USUARIO, False, "jarvis respóndele que ok", "md")[0][1]["accion"]["decir"]
+        self.assertEqual(d["id"], str(OTRO))
+        self.assertEqual(d["texto"], "ok")
+
+    def test_sin_nadie_a_quien_contestar(self):
+        self.assertIn("No tengo a quién", self.a.atender(YO, USUARIO, False, "jarvis dile que ok", "md")[0][1])
+
+    def test_solo_tu_puedes_contestar_asi(self):
+        self.otro("jarvis dile a Martín que hola")
+        r = self.otro("jarvis dile que ok", autor=999, usuario="otro", nombre="Otro")      # no es el dueño: charla normal
+        self.assertNotEqual(r[0][0], discord_bot.Atendedor.ACCION)
+
+    def test_tope_por_hora(self):
+        for i in range(discord_bot._REENVIOS_HORA):
+            self.otro(f"jarvis dile a Martín que {i}")
+            self.t += 5
+        self.assertIn("varios recados", self.otro("jarvis dile a Martín que otro")[0][1])
