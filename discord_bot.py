@@ -113,7 +113,12 @@ class Atendedor:
 
     def es_dueno(self, autor_id, usuario: str) -> bool:
         # Solo el nombre de usuario (único en Discord) o el ID; nunca el apodo visible, que cualquiera puede copiar.
-        return str(autor_id) in self.usuarios or (usuario or "").lower() in self.usuarios
+        # Cuando ya se conoce tu ID numérico (de DISCORD_USUARIOS o aprendido la primera vez que escribiste), manda solo el ID:
+        # un usuario puede cambiar su nombre y otra persona quedarse con el antiguo.
+        ids = {u for u in self.usuarios if u.isdigit()} | ({self.dueno_id} if self.dueno_id else set())
+        if ids:
+            return str(autor_id) in ids
+        return (usuario or "").lower() in self.usuarios
 
     def _recordar_dueno(self, autor_id):
         if self.dueno_id != str(autor_id):

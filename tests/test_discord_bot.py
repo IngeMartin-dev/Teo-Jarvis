@@ -262,3 +262,15 @@ class TestEnergiaDiscord(unittest.TestCase):
         r = self.a.atender(YO, USUARIO, False, "jarvis sí", "md")
         self.assertIn("desactivado", r[0][1])
         self.assertEqual(self.a.energia.llamadas, [("preparar", "apagar")])
+
+
+class TestIdDueno(unittest.TestCase):
+    def test_con_el_id_aprendido_el_nombre_ya_no_sirve(self):
+        with tempfile.TemporaryDirectory() as t:
+            a = discord_bot.Atendedor(lambda x: "ok", usuarios={USUARIO}, charlar=lambda s, m: "hola", avisar=lambda *x: None,
+                                      archivo_dueno=Path(t) / "d.txt")
+            self.assertTrue(a.es_dueno(555, USUARIO))          # aún no se sabe su ID: vale el usuario
+            a.atender(555, USUARIO, False, "jarvis hola", "c")  # aprende el ID
+            self.assertEqual(a.dueno_id, "555")
+            self.assertTrue(a.es_dueno(555, "cualquier_nombre_nuevo"))
+            self.assertFalse(a.es_dueno(999, USUARIO))          # otro con el mismo usuario (el antiguo, reasignado)
