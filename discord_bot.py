@@ -597,7 +597,7 @@ def _conectar(token: str, atendedor: Atendedor):
             return DestinoVoz(gid, texto)
 
         async def comando(msg, cmd) -> bool:
-            """«jarvis únete» / «jarvis sal». Tú lo haces directo; si lo pide otra persona, te pide permiso."""
+            """«jarvis únete» / «jarvis sal»: lo puede pedir cualquiera, sin permiso."""
             dueno = atendedor.es_dueno(msg.author.id, msg.author.name)
             if dueno:
                 atendedor._recordar_dueno(msg.author.id)
@@ -610,7 +610,7 @@ def _conectar(token: str, atendedor: Atendedor):
                              else "No estoy en ninguna llamada.")
                 return True
             if cmd[0] == "salir":
-                await mandar(msg.channel, await voz.salir(msg.guild.id) if dueno else f"Solo {jefe} puede pedirme que salga de la llamada.")
+                await mandar(msg.channel, await voz.salir(msg.guild.id))     # cualquiera puede pedirlo, sin permiso
                 return True
             if cmd[1]:
                 canal_voz = buscar_canal(list(msg.guild.voice_channels) + list(msg.guild.stage_channels), cmd[1])
@@ -623,16 +623,11 @@ def _conectar(token: str, atendedor: Atendedor):
                 falta = "No hay nadie en ningún canal de voz. Entra a uno, o dime cuál: «jarvis únete a Sala 1»."
             if canal_voz is None:
                 await mandar(msg.channel, falta)
-            elif dueno:
+            else:                                          # cualquiera puede pedirlo, sin permiso
                 try:
                     await mandar(msg.channel, await voz.unirse(canal_voz, msg.channel))
                 except Exception as e:
                     await mandar(msg.channel, f"No pude entrar a la llamada ({type(e).__name__}). ¿Tengo permiso de Conectar y Hablar en ese canal?")
-            else:
-                envios = atendedor.solicitar(str(msg.author.id), limpiar(msg.author.name), limpiar(msg.author.display_name)[:40],
-                                             f"que me una a la llamada de voz «{limpiar(canal_voz.name)}»", msg.channel,
-                                             accion={"unirse": canal_voz.id})
-                await despachar(envios, msg.channel)
             return True
 
         @cliente.event

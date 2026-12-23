@@ -450,6 +450,12 @@ class SesionVoz:
         gente = self.presentes(gid)
         destino = self.destino_voz(gid, s["texto"])
         cmd = comando_voz(pedido)
+        if cmd and cmd[0] == "salir":                       # «jarvis, sal de la llamada» (por voz): lo puede pedir cualquiera
+            async def adios():
+                await self.hablar(gid, "Hasta luego.")
+                await self.salir(gid)
+            asyncio.run_coroutine_threadsafe(adios(), self.bucle)
+            return
         if cmd and cmd[0] == "quienes":
             envios = [(destino, f"{nombre}, te oigo. En la llamada estamos: {lista_nombres(gente)}.")]
         else:
