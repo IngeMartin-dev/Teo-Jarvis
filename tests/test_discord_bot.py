@@ -41,14 +41,14 @@ class TestDiscordBot(unittest.TestCase):
         self.assertEqual(self.pedidos, [])
 
     def test_accion_de_otro_espera_permiso(self):
-        envios = self.otro("jarvis abre chrome")
+        envios = self.otro("jarvis cierra chrome")
         self.assertEqual(envios[1][0], self.a.DUENO)
         self.assertIn("jarvis sí 1", envios[1][1])
         self.assertEqual(self.pedidos, [])
         self.assertEqual(self.yo("jarvis sí 1"), [("sala", "pepe: hecho"), ("md", "Hecho (1): hecho")])
-        self.assertEqual(self.pedidos, ["abre chrome"])
+        self.assertEqual(self.pedidos, ["cierra chrome"])
         self.yo("jarvis sí 1")                                   # no se repite
-        self.assertEqual(self.pedidos, ["abre chrome"])
+        self.assertEqual(self.pedidos, ["cierra chrome"])
 
     def test_otro_no_puede_autorizarse(self):
         self.otro("jarvis apaga el pc")
@@ -57,9 +57,9 @@ class TestDiscordBot(unittest.TestCase):
         self.assertEqual(self.pedidos, [])
 
     def test_rechazo_vencimiento_y_si_sin_numero(self):
-        self.otro("jarvis abre chrome")
+        self.otro("jarvis cierra chrome")
         self.t += 5
-        self.a.atender(333, "luis", False, "jarvis abre excel", "sala")       # dos pendientes: sin número no se decide
+        self.a.atender(333, "luis", False, "jarvis cierra excel", "sala")       # dos pendientes: sin número no se decide
         self.assertIn("número", self.yo("jarvis si")[0][1])
         self.assertIn("no se autorizó", self.yo("jarvis no 1")[0][1])
         self.t += 601
@@ -67,22 +67,22 @@ class TestDiscordBot(unittest.TestCase):
         self.assertEqual(self.pedidos, [])
 
     def test_si_sin_numero_con_una_sola_pendiente(self):
-        self.otro("jarvis abre chrome")
+        self.otro("jarvis cierra chrome")
         self.assertIn("no se autorizó", self.yo("jarvis no")[0][1])
         self.assertEqual(self.pedidos, [])
-        self.otro("jarvis abre chrome")
+        self.otro("jarvis cierra chrome")
         self.assertEqual(self.yo("jarvis sí")[0][1], "pepe: hecho")
-        self.assertEqual(self.pedidos, ["abre chrome"])
+        self.assertEqual(self.pedidos, ["cierra chrome"])
 
     def test_sin_modelo_pide_permiso_y_limpia_el_texto(self):
         def falla(s, m):
             raise RuntimeError
         self.a.charlar = falla
-        self.assertIn("abre '''chrome", self.otro("jarvis abre\n```chro\u202eme")[1][1])
+        self.assertIn("cierra '''chrome", self.otro("jarvis cierra\n```chro\u202eme")[1][1])
 
     def test_limites(self):
-        self.otro("jarvis abre chrome")
-        self.assertIn("esperando", self.otro("jarvis abre word")[0][1])
+        self.otro("jarvis cierra chrome")
+        self.assertIn("esperando", self.otro("jarvis cierra word")[0][1])
         self.assertEqual(self.a.atender(OTRO, "pepe", False, "jarvis hola", "sala"), [])   # muy seguido
         self.assertIn("Muy largo", self.otro("jarvis " + "a" * 600)[0][1])
 
@@ -151,14 +151,12 @@ class TestRecados(unittest.TestCase):
         d = r[0][1]["accion"]["decir"]
         self.assertEqual((d["para"], d["texto"], d["de"]), ("Pepe", "es un crack", "Martincho316"))
 
-    def test_otro_necesita_permiso_para_un_recado(self):
+    def test_otro_manda_un_recado_sin_permiso(self):
         r = self.a.atender(OTRO, "pepe", False, "jarvis dile a Luis que hola", "sala", "Pepe")
-        self.assertEqual([d for d, _ in r], ["sala", discord_bot.Atendedor.DUENO])
-        self.assertIn("dile a Luis que hola", r[1][1])
-        n = min(self.a.pendientes)
-        self.assertEqual(self.a.pendientes[n]["accion"]["decir"]["de"], "Pepe")
-        r = self.a.atender(YO, USUARIO, False, f"jarvis sí {n}", "md")
         self.assertEqual(r[0][0], discord_bot.Atendedor.ACCION)
+        d = r[0][1]["accion"]["decir"]
+        self.assertEqual((d["para"], d["texto"], d["de"]), ("Luis", "hola", "Pepe"))      # se ve de parte de quién va
+        self.assertEqual(self.a.pendientes, {})
 
     def test_buscar_personas(self):
         from types import SimpleNamespace as N
@@ -288,7 +286,7 @@ class TestSinModelo(unittest.TestCase):
             self.assertIn("no logro pensar", r[0][1])
             self.assertEqual(a.pendientes, {})
             a._ultimo.clear()
-            r = a.atender(OTRO, "pepe", False, "jarvis abre chrome", "sala", "Pepe")
+            r = a.atender(OTRO, "pepe", False, "jarvis cierra chrome", "sala", "Pepe")
             self.assertEqual(len(r), 2)                       # sí se te consulta
             self.assertEqual(len(a.pendientes), 1)
 
@@ -310,3 +308,53 @@ class TestSinModelo(unittest.TestCase):
                 mock.patch.object(llm_texto.requests, "post", post):
             self.assertEqual(llm_texto._consultar("groq", [], 5), "hola")
         self.assertEqual(vistos, ["a", "b"])
+
+
+class TestLibres(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.t, self.hechos = 1000.0, []
+        self.a = discord_bot.Atendedor(lambda x: "ok", usuarios={USUARIO}, charlar=lambda s, m: "hola", avisar=lambda *x: None,
+                                       reloj=lambda: self.t, archivo_dueno=Path(self.tmp.name) / "d.txt")
+        self.a.libres = {"abrir": lambda n: self.hechos.append(("abrir", n)) or f"Abrí {n}.",
+                         "google": lambda q: self.hechos.append(("google", q)),
+                         "whatsapp": lambda c, m: self.hechos.append(("wa", c, m)) or "Mensaje enviado."}
+
+    def otro(self, texto, autor=OTRO):
+        self.t += 5
+        return self.a.atender(autor, "pepe", False, texto, "sala", "Pepe")
+
+    def test_abrir_app_y_google_sin_permiso(self):
+        self.assertEqual(self.otro("jarvis abre Chrome")[0][1], "Abrí Chrome.")
+        self.assertIn("busqué «gatos graciosos»", self.otro("jarvis busca gatos graciosos en google")[0][1])
+        self.assertEqual(self.hechos, [("abrir", "Chrome"), ("google", "gatos graciosos")])
+        self.assertEqual(self.a.pendientes, {})
+
+    def test_no_abre_shells_ni_sitios(self):
+        for p in ("abre cmd", "abre PowerShell", "abre youtube.com", "abre https://x.com", "abre el regedit"):
+            self.otro("jarvis " + p)
+        self.assertEqual(self.hechos, [])
+
+    def test_whatsapp_y_discord_sin_permiso_pero_con_remitente(self):
+        r = self.otro("jarvis manda un whatsapp a Mamá que ya voy")
+        self.assertEqual(r[0][1], "Mensaje enviado.")
+        self.assertEqual(self.hechos[0][1], "Mamá")
+        self.assertIn("Pepe por Discord", self.hechos[0][2])
+        self.assertTrue(self.hechos[0][2].endswith("ya voy"))
+        r = self.otro("jarvis dile a Ana por whatsapp que hola")
+        self.assertEqual(self.hechos[1][1], "Ana")
+
+    def test_whatsapp_tiene_tope_por_hora(self):
+        for i in range(discord_bot._WA_MAX_HORA):
+            self.otro(f"jarvis manda un whatsapp a Ana que {i}")
+        self.assertIn("varios WhatsApp", self.otro("jarvis manda un whatsapp a Ana que otro")[0][1])
+        self.assertEqual(len(self.hechos), discord_bot._WA_MAX_HORA)
+
+    def test_apagar_sigue_pidiendo_permiso_y_otras_cosas_tambien(self):
+        self.a.energia = FakeEnergia()
+        r = self.otro("jarvis apaga el PC")
+        self.assertIn(discord_bot._DUENO_TOKEN, r[0][1])
+        self.assertEqual(self.hechos, [])
+        r = self.otro("jarvis borra mis archivos", autor=333)       # eso no es de los permitidos: modelo → PERMISO o charla
+        self.assertEqual(self.hechos, [])

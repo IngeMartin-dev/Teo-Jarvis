@@ -50,6 +50,67 @@ def parece_accion(pedido: str) -> bool:
     return bool(p) and p[0].lower().strip("¡!,.:;") in _VERBOS_ACCION
 
 
+# ---- Lo que CUALQUIERA puede pedir sin tu permiso (solo estas cosas, reconocidas por patrón, sin pasar por el modelo con herramientas).
+# Todo lo demás (archivos, correo, instalar, cerrar apps...) sigue pidiéndote permiso, y apagar/reiniciar/suspender siempre.
+_ABRIR = re.compile(r"^(?:abre|abrir|[aá]breme|lanza|inicia)\s+(?:(?:la|el)\s+)?(?:(?:app|aplicaci[oó]n|programa)\s+(?:de\s+)?)?(?:(?:la|el)\s+)?([\w .+&'-]{1,40})$", re.I)
+_PROHIBIDAS = {"cmd", "powershell", "pwsh", "terminal", "consola", "simbolo", "regedit", "registro", "gpedit", "mmc", "wscript", "cscript",
+               "mshta", "bash", "wsl", "python", "node", "ejecutar", "msiexec", "diskpart", "taskkill", "administrador", "sistema"}
+_GOOGLE = [re.compile(r"^(?:busca|buscar|b[uú]scame|googlea|googlear)\s+(.+?)\s+en\s+google$", re.I),
+           re.compile(r"^(?:busca|buscar|b[uú]scame)\s+en\s+google\s+(.+)$", re.I),
+           re.compile(r"^googlea(?:me)?\s+(.+)$", re.I)]
+_WA = [re.compile(r"^(?:env[ií]a|manda|escr[ií]be)(?:le|les)?\s+(?:un\s+)?(?:mensaje|msj|whats?app|wasap)\s*(?:de\s+|por\s+)?(?:whats?app|wasap)?\s*a\s+(.+?)\s*(?:\bque\b|\bdiciendo\b|:)\s*(.+)$", re.I | re.S),
+       re.compile(r"^(?:d[ií]le|av[ií]sale|escr[ií]bele|m[aá]ndale)\s+(?:a\s+)?(.+?)\s+por\s+(?:whats?app|wasap)\s*(?:\bque\b|:)\s*(.+)$", re.I | re.S)]
+_WA_MAX_HORA = 5                   # mensajes de WhatsApp por hora que puede mandar Jarvis a pedido de otros (anti-abuso)
+
+
+def whatsapp_de(pedido: str):
+    """(contacto, mensaje) si piden mandar un WhatsApp; si no, None."""
+    for rx in _WA:
+        m = rx.match((pedido or "").strip())
+        if m and m.group(1).strip(" ,.@") and m.group(2).strip():
+            return m.group(1).strip(" ,.@")[:40], " ".join(m.group(2).split())[:300]
+    return None
+
+
+def libre_de(pedido: str):
+    """Lo que cualquiera puede pedir sin permiso: ('abrir', app) / ('google', consulta) / ('whatsapp', (contacto, mensaje)); si no, None."""
+    pedido = (pedido or "").strip(" .!¡¿?")
+    wa = whatsapp_de(pedido)
+    if wa:
+        return ("whatsapp", wa)
+    for rx in _GOOGLE:
+        m = rx.match(pedido)
+        if m:
+            return ("google", " ".join(m.group(1).split())[:150])
+    m = _ABRIR.match(pedido)
+    if m:
+        nombre = " ".join(m.group(1).split())
+        palabras = set(unicodedata.normalize("NFD", nombre.lower()).encode("ascii", "ignore").decode().split())
+        if nombre and not (palabras & _PROHIBIDAS) and not re.search(r"\.[a-z]{2,}\b|https?", nombre, re.I):   # ni shells ni sitios web
+            return ("abrir", nombre)
+    return None
+
+
+def _abrir_app_publica(nombre: str) -> str:
+    """Abre una app conocida (config.APPS o las instaladas); nunca un ejecutable cualquiera del PATH."""
+    import tools
+    if nombre.lower().strip() in getattr(config, "APPS", {}):
+        return tools.abrir_app(nombre)
+    import apps_index
+    return apps_index.abrir(nombre)[1]
+
+
+def _buscar_en_google(consulta: str) -> str:
+    import urllib.parse, webbrowser
+    webbrowser.open("https://www.google.com/search?q=" + urllib.parse.quote_plus(consulta))
+    return "ok"
+
+
+def _enviar_whatsapp(contacto: str, mensaje: str) -> str:
+    import tools_pc
+    return tools_pc.enviar_whatsapp(contacto, mensaje)
+
+
 _BUSCAR = re.compile(r"^\s*BUSCAR:\s*(.+)", re.S)
 _BUSQUEDAS = 2                     # máximo de búsquedas por pregunta
 _MEMORIA_S, _TURNOS = 1800, 6      # cuánto recuerda a cada persona y cuántos intercambios
@@ -107,6 +168,8 @@ class Atendedor:
         self.charlar = charlar or llm_texto.charlar      # modelo SIN herramientas: para los demás
         self.avisar = avisar or notificaciones.avisar_celular
         self.buscar = buscar or self._buscar_web
+        self.libres = {"abrir": _abrir_app_publica, "google": _buscar_en_google, "whatsapp": _enviar_whatsapp}
+        self._wa_horas = []                              # cuándo se mandaron WhatsApp a pedido de otros
         self.energia = energia                           # apagar/reiniciar/suspender (inyectable en las pruebas)
         self.reloj = reloj
         self.pendientes = {}                             # número -> solicitud
@@ -147,6 +210,8 @@ class Atendedor:
         self._vencer()
         dueno = self.es_dueno(autor_id, usuario)
         r = recado(pedido)
+        if r and not dueno and whatsapp_de(pedido):     # «dile a Juan por whatsapp que...» es un WhatsApp, no un recado de Discord
+            r = None
         if r:                                           # «dile a Juan que...»: lo envía quien conoce Discord
             de = limpiar(nombre or usuario or getattr(config, "USUARIO_NOMBRE", "alguien"))[:40]
             accion = {"decir": {"para": limpiar(r[0]), "texto": limpiar(r[1]), "de": de}}
@@ -156,7 +221,11 @@ class Atendedor:
             if dueno:
                 self._recordar_dueno(autor_id)
                 return [(self.ACCION, {"canal": canal, "accion": accion, "usuario": de})]
-            return self._de_otro(str(autor_id), limpiar(usuario or "alguien"), limpiar(pedido), canal, de, accion=accion)
+            ahora = self.reloj()                        # los recados de Discord (con tu nombre a la vista) no piden permiso
+            if ahora - self._ultimo.get(str(autor_id), -_PAUSA) < _PAUSA:
+                return []
+            self._ultimo[str(autor_id)] = ahora
+            return [(self.ACCION, {"canal": canal, "accion": accion, "usuario": de})]
         if dueno:
             self._recordar_dueno(autor_id)
             return self._del_dueno(pedido, canal)
@@ -235,6 +304,8 @@ class Atendedor:
             return [(canal, f"Solo {jefe} puede confirmar o negar una solicitud: verifico su ID de Discord.")]
         if accion is None and (ac := energia_de(pedido)):       # apagar/reiniciar: sin pasar por el modelo, siempre pide su confirmación
             accion = {"energia": ac}
+        if accion is None and (libre := libre_de(pedido)):
+            return [(canal, self._hacer_libre(libre, nombre or usuario, jefe))]
         if accion is None:
             h = self.historial.get(autor)
             previo = h[1] if h and ahora - h[0] < _MEMORIA_S else []
@@ -262,6 +333,28 @@ class Atendedor:
                 self.historial[autor] = [ahora, (previo + [("user", pedido), ("assistant", respuesta)])[-2 * _TURNOS:]]
                 return [(canal, respuesta)]
         return self.solicitar(autor, usuario, nombre, pedido, canal, accion)
+
+    def _hacer_libre(self, libre, quien: str, jefe: str) -> str:
+        """Ejecuta lo que cualquiera puede pedir (abrir una app, buscar en Google, mandar un WhatsApp) y dice qué pasó."""
+        tipo, dato = libre
+        try:
+            if tipo == "abrir":
+                salida = self.libres["abrir"](dato)
+            elif tipo == "google":
+                self.libres["google"](dato)
+                salida = f"Listo, busqué «{dato}» en Google en el PC de {jefe}."
+            else:
+                ahora = self.reloj()
+                self._wa_horas = [h for h in self._wa_horas if ahora - h < 3600]
+                if len(self._wa_horas) >= _WA_MAX_HORA:
+                    return f"Ya mandé varios WhatsApp en la última hora; para más, tiene que pedirlo {jefe}."
+                self._wa_horas.append(ahora)
+                contacto, mensaje = dato                # se ve de quién viene: nadie puede escribir «como si fueras tú»
+                salida = self.libres["whatsapp"](contacto, f"[Mensaje de {quien} por Discord, enviado con Jarvis] {mensaje}")
+        except Exception as e:
+            salida = f"No pude hacerlo ({type(e).__name__})."
+        self.escribir(f"{quien} (Discord)", {"abrir": f"abre {dato}", "google": f"busca en Google: {dato}"}.get(tipo, "WhatsApp a " + dato[0]))
+        return salida or "Listo."
 
     @staticmethod
     def _buscar_web(consulta: str) -> str:
