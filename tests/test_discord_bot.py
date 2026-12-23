@@ -58,12 +58,21 @@ class TestDiscordBot(unittest.TestCase):
 
     def test_rechazo_vencimiento_y_si_sin_numero(self):
         self.otro("jarvis abre chrome")
+        self.t += 5
+        self.a.atender(333, "luis", False, "jarvis abre excel", "sala")       # dos pendientes: sin número no se decide
         self.assertIn("número", self.yo("jarvis si")[0][1])
         self.assertIn("no se autorizó", self.yo("jarvis no 1")[0][1])
-        self.otro("jarvis abre word")
         self.t += 601
         self.assertIn("No hay", self.yo("jarvis si 2")[0][1])
         self.assertEqual(self.pedidos, [])
+
+    def test_si_sin_numero_con_una_sola_pendiente(self):
+        self.otro("jarvis abre chrome")
+        self.assertIn("no se autorizó", self.yo("jarvis no")[0][1])
+        self.assertEqual(self.pedidos, [])
+        self.otro("jarvis abre chrome")
+        self.assertEqual(self.yo("jarvis sí")[0][1], "pepe: hecho")
+        self.assertEqual(self.pedidos, ["abre chrome"])
 
     def test_sin_modelo_pide_permiso_y_limpia_el_texto(self):
         def falla(s, m):
@@ -178,3 +187,78 @@ class TestMenciones(unittest.TestCase):
             r = a.atender(YO, USUARIO, False, "jarvis dile a @Pepe que hola", "sala", "Martin", {"Pepe": 333})
             d = r[0][1]["accion"]["decir"]
             self.assertEqual((d["para"], d["id"]), ("Pepe", 333))
+
+
+class FakeEnergia:
+    def __init__(self, permiso=True):
+        self.llamadas, self._pendiente, self.permiso = [], {}, permiso
+
+    def preparar(self, accion):
+        self.llamadas.append(("preparar", accion))
+        if self.permiso:
+            self._pendiente = {"accion": accion}
+        return "pregunta" if self.permiso else "El permiso 'energia' está desactivado."
+
+    def confirmar(self):
+        self.llamadas.append(("confirmar", self._pendiente.get("accion")))
+        self._pendiente = {}
+        return "Listo: apagando el PC en 15 segundos."
+
+
+class TestEnergiaDiscord(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.t, self.pedidos = 1000.0, []
+        self.a = discord_bot.Atendedor(lambda x: self.pedidos.append(x) or "ok", usuarios={USUARIO}, charlar=lambda s, m: "hola",
+                                       avisar=lambda *x: None, reloj=lambda: self.t, archivo_dueno=Path(self.tmp.name) / "d.txt")
+        self.a.energia = FakeEnergia()
+
+    def otro(self, texto, canal="sala"):
+        self.t += 5
+        return self.a.atender(OTRO, "pepe", False, texto, canal, "Pepe")
+
+    def test_detecta_el_pedido(self):
+        e = discord_bot.energia_de
+        self.assertEqual(e("apaga el PC"), "apagar")
+        self.assertEqual(e("reinicia el computador"), "reiniciar")
+        self.assertEqual(e("suspende la compu"), "suspender")
+        self.assertIsNone(e("apaga la pantalla"))
+        self.assertIsNone(e("abre chrome"))
+
+    def test_otro_pide_apagar_y_solo_el_dueno_decide(self):
+        r = self.otro("jarvis apaga el PC")
+        self.assertIn(discord_bot._DUENO_TOKEN, r[0][1])              # en el canal: «<dueño> tiene que dar la confirmación»
+        self.assertEqual(self.a.energia.llamadas, [])
+        self.assertIn("Solo", self.otro("jarvis sí")[0][1])           # otro no puede confirmar
+        self.assertEqual(self.a.energia.llamadas, [])
+        r = self.a.atender(YO, USUARIO, False, "jarvis sí", "md")      # el dueño (por ID/usuario), sin número: hay una sola
+        self.assertEqual(self.a.energia.llamadas, [("preparar", "apagar"), ("confirmar", "apagar")])
+        self.assertIn("Confirmado", r[0][1])
+        self.assertEqual(self.pedidos, [])                             # no pasó por el modelo con herramientas
+
+    def test_el_dueno_dice_no_y_no_se_apaga(self):
+        self.otro("jarvis reinicia el PC")
+        r = self.a.atender(YO, USUARIO, False, "jarvis no", "md")
+        self.assertIn("no se autorizó", r[0][1])
+        self.assertEqual(self.a.energia.llamadas, [])
+
+    def test_alguien_que_se_hace_pasar_por_el_dueno_no_sirve(self):
+        self.otro("jarvis apaga el PC")
+        r = self.a.atender(444, "martincho316", False, "jarvis sí 1", "sala", "Martincho316._02875")   # mismo apodo, otro usuario
+        self.assertIn("Solo", r[0][1])
+        self.assertEqual(self.a.energia.llamadas, [])
+
+    def test_vence_a_los_dos_minutos(self):
+        self.otro("jarvis apaga el PC")
+        self.t += 121
+        r = self.a.atender(YO, USUARIO, False, "jarvis sí 1", "md")
+        self.assertIn("No hay", r[0][1])
+        self.assertEqual(self.a.energia.llamadas, [])
+
+    def test_permiso_desactivado_no_confirma(self):
+        self.a.energia = FakeEnergia(permiso=False)
+        self.otro("jarvis apaga el PC")
+        r = self.a.atender(YO, USUARIO, False, "jarvis sí", "md")
+        self.assertIn("desactivado", r[0][1])
+        self.assertEqual(self.a.energia.llamadas, [("preparar", "apagar")])

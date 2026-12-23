@@ -9,7 +9,7 @@ El envío de mensajes A otras personas o canales es aparte: tools_discord.py.
 """
 import asyncio, re, threading, time, unicodedata
 import collections
-import config, llm_texto, notificaciones
+import config, energia, llm_texto, notificaciones
 from discord_voz import SesionVoz, comando_voz, buscar_canal, mas_poblado, recado, buscar_personas, lista_nombres
 
 DestinoVoz = collections.namedtuple("DestinoVoz", "servidor texto")   # contestar hablando en la llamada (y por escrito en `texto`)
@@ -23,6 +23,22 @@ _PREFIJO = re.compile(r"^\s*jarvis\b[\s,.:;!¡¿-]*", re.I)
 _DECISION = re.compile(r"^(s[ií]|no)\b[\s,]*#?(\d+)?[\s.!]*$", re.I)
 _PALABRAS = {"uno": "1", "una": "1", "dos": "2", "tres": "3", "cuatro": "4", "cinco": "5", "seis": "6", "siete": "7",
              "ocho": "8", "nueve": "9", "diez": "10"}
+_DUENO_TOKEN = "@@DUENO@@"          # en un texto, se cambia por la mención del dueño (o su nombre, en voz)
+_VIGENCIA_SENSIBLE = 120           # apagar/reiniciar: la confirmación vence pronto
+_VERBO_ENERGIA = re.compile(r"\b(apag\w*|reinici\w*|reboot|shutdown|restart|suspend\w*|hibern\w*|duerm\w*)\b", re.I)
+_OBJETO_PC = re.compile(r"\b(pc|computador\w*|ordenador\w*|compu|equipo|laptop|port[aá]til|windows|sistema|m[aá]quina)\b", re.I)
+
+
+def energia_de(pedido: str):
+    """'apagar' / 'reiniciar' / 'suspender' si el pedido es apagar, reiniciar o suspender el PC; si no, None."""
+    v = _VERBO_ENERGIA.search(pedido or "")
+    if not v or not _OBJETO_PC.search(pedido):
+        return None
+    p = v.group(1).lower()
+    return "reiniciar" if p.startswith(("reinici", "reboot", "restart")) else \
+        "suspender" if p.startswith(("suspend", "hibern", "duerm")) else "apagar"
+
+
 _BUSCAR = re.compile(r"^\s*BUSCAR:\s*(.+)", re.S)
 _BUSQUEDAS = 2                     # máximo de búsquedas por pregunta
 _MEMORIA_S, _TURNOS = 1800, 6      # cuánto recuerda a cada persona y cuántos intercambios
@@ -80,6 +96,7 @@ class Atendedor:
         self.charlar = charlar or llm_texto.charlar      # modelo SIN herramientas: para los demás
         self.avisar = avisar or notificaciones.avisar_celular
         self.buscar = buscar or self._buscar_web
+        self.energia = energia                           # apagar/reiniciar/suspender (inyectable en las pruebas)
         self.reloj = reloj
         self.pendientes = {}                             # número -> solicitud
         self.historial = {}                              # autor -> [hora, [(rol, texto)]]: conversación con cada persona, separada
@@ -139,7 +156,9 @@ class Atendedor:
         m = _DECISION.match(" ".join(_PALABRAS.get(w.lower(), w) for w in pedido.split()))
         if m and m.group(2):
             return self._decidir(int(m.group(2)), m.group(1).lower() != "no", canal)
-        if m and self.pendientes:       # sin número no se autoriza nada: podrías aprobar algo que no viste
+        if m and len(self.pendientes) == 1:   # una sola solicitud: no hay duda de cuál es (se te mostró en el canal y por mensaje directo)
+            return self._decidir(next(iter(self.pendientes)), m.group(1).lower() != "no", canal)
+        if m and self.pendientes:       # con varias, sin número no se autoriza nada: podrías aprobar algo que no viste
             return [(canal, f"Dime el número: «jarvis sí {min(self.pendientes)}» o «jarvis no {min(self.pendientes)}».")]
         return [(canal, self._ejecutar(pedido, "Tú (Discord)"))]
 
@@ -151,11 +170,29 @@ class Atendedor:
         if not si:
             res = [(p["canal"], f"{p['usuario']}: no se autorizó «{p['pedido']}».")]
             return res if p["canal"] == canal else res + [(canal, f"Rechacé la solicitud {numero}.")]
+        if (p.get("accion") or {}).get("energia"):
+            jefe = getattr(config, "USUARIO_NOMBRE", "mi usuario")
+            salida = f"Confirmado por {jefe} (verifiqué su ID de Discord). " + self._energia(p["accion"]["energia"], p["usuario"])
+            res = [(p["canal"], salida)]
+            return res if p["canal"] == canal else res + [(canal, f"Hecho ({numero}): {salida}")]
         if p.get("accion"):
             return [(self.ACCION, p)]                    # la ejecuta quien conoce Discord (unirse a la llamada...)
         salida = self._ejecutar(p["pedido"], f"{p['usuario']} (Discord, autorizado)")
         res = [(p["canal"], f"{p['usuario']}: {salida}")]
         return res if p["canal"] == canal else res + [(canal, f"Hecho ({numero}): {salida}")]
+
+    def _energia(self, accion: str, quien: str) -> str:
+        """Apaga/reinicia/suspende SOLO tras la confirmación del dueño (esa confirmación reemplaza la pregunta de energia.py).
+        Apagar y reiniciar siguen con cuenta atrás: se cancela diciendo «cancela el apagado»."""
+        self.escribir(f"{quien} (Discord, autorizado)", f"{accion} el PC")
+        try:
+            with self._lock:
+                pregunta = self.energia.preparar(accion)
+                if not getattr(self.energia, "_pendiente", None):      # no quedó nada preparado: es un aviso (permiso desactivado...)
+                    return pregunta
+                return self.energia.confirmar()
+        except Exception as e:
+            return f"Algo falló: {type(e).__name__}"
 
     def _ejecutar(self, pedido: str, quien: str) -> str:
         self.escribir(quien, pedido)
@@ -178,6 +215,10 @@ class Atendedor:
         if len(pedido) > _MAX_PEDIDO:
             return [(canal, f"Muy largo; escríbelo en menos de {_MAX_PEDIDO} caracteres.")]
         jefe = getattr(config, "USUARIO_NOMBRE", "mi usuario")
+        if self.pendientes and _DECISION.match(" ".join(_PALABRAS.get(w.lower(), w) for w in pedido.split())):
+            return [(canal, f"Solo {jefe} puede confirmar o negar una solicitud: verifico su ID de Discord.")]
+        if accion is None and (ac := energia_de(pedido)):       # apagar/reiniciar: sin pasar por el modelo, siempre pide su confirmación
+            accion = {"energia": ac}
         if accion is None:
             h = self.historial.get(autor)
             previo = h[1] if h and ahora - h[0] < _MEMORIA_S else []
@@ -220,19 +261,25 @@ class Atendedor:
                 return [(canal, f"Todavía estoy esperando que {jefe} responda; inténtalo después.")]
             self._numero += 1
             n = self._numero
+            sensible = bool(accion and "energia" in accion)
             self.pendientes[n] = {"autor": autor, "usuario": quien, "pedido": pedido, "canal": canal, "hora": self.reloj(),
-                                  "accion": accion}
+                                  "accion": accion, "vigencia": _VIGENCIA_SENSIBLE if sensible else _VIGENCIA}
         solicitud = f"{quien} me pide:\n```\n{pedido}\n```\nResponde «jarvis sí {n}» o «jarvis no {n}»."
         self.escribir("Jarvis", f"{quien} pide por Discord: «{pedido}». Autoriza en Discord con «jarvis sí {n}».")
         try:
             self.avisar(f"{quien} pide: «{pedido}». Responde en Discord «jarvis sí {n}» o «jarvis no {n}».", "Jarvis (Discord)")
         except Exception:
             pass
-        return [(canal, f"Tengo que pedirle permiso a {jefe}. (Solicitud {n})"), (self.DUENO, solicitud)]
+        if sensible:
+            aviso = (f"{_DUENO_TOKEN} tiene que dar la confirmación para: «{pedido}» (lo pide {quien}). Solo él puede responder "
+                     f"«jarvis sí» o «jarvis no»; verifico su ID de Discord. Vence en {_VIGENCIA_SENSIBLE // 60} minutos. (Solicitud {n})")
+        else:
+            aviso = f"Tengo que pedirle permiso a {jefe}. (Solicitud {n})"
+        return [(canal, aviso), (self.DUENO, solicitud)]
 
     def _vencer(self):
         with self._lock_pend:
-            for n in [n for n, p in self.pendientes.items() if self.reloj() - p["hora"] > _VIGENCIA]:
+            for n in [n for n, p in self.pendientes.items() if self.reloj() - p["hora"] > p.get("vigencia", _VIGENCIA)]:
                 del self.pendientes[n]
 
 
@@ -278,9 +325,17 @@ def _conectar(token: str, atendedor: Atendedor):
                 elif destino == Atendedor.ACCION:
                     await ejecutar_accion(texto)
                 elif isinstance(destino, DestinoVoz):
+                    texto = texto.replace(_DUENO_TOKEN, jefe)
                     if getattr(config, "DISCORD_VOZ_ESCRIBE", False):     # por defecto, lo que dice en la llamada no se escribe en el chat
                         await mandar(destino.texto, "🎙 " + texto)
                     await voz.hablar(destino.servidor, texto)
+                elif _DUENO_TOKEN in texto:
+                    uid = int(atendedor.dueno_id) if atendedor.dueno_id else None
+                    if uid and getattr(destino, "guild", None):           # en un servidor, se menciona al dueño para que lo vea
+                        await mandar(destino, texto.replace(_DUENO_TOKEN, f"<@{uid}>"),
+                                     allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[discord.Object(uid)]))
+                    else:
+                        await mandar(destino, texto.replace(_DUENO_TOKEN, jefe))
                 elif mencionar is not None and destino is canal and getattr(destino, "guild", None):
                     # en un servidor, se le contesta mencionando a quien escribió (y solo a esa persona)
                     await mandar(destino, f"{mencionar.mention} {texto}",
