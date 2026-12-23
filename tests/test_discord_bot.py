@@ -274,3 +274,39 @@ class TestIdDueno(unittest.TestCase):
             self.assertEqual(a.dueno_id, "555")
             self.assertTrue(a.es_dueno(555, "cualquier_nombre_nuevo"))
             self.assertFalse(a.es_dueno(999, USUARIO))          # otro con el mismo usuario (el antiguo, reasignado)
+
+
+class TestSinModelo(unittest.TestCase):
+    def test_sin_modelo_un_saludo_se_contesta_y_una_orden_pide_permiso(self):
+        def falla(s, m):
+            raise RuntimeError("nadie")
+        with tempfile.TemporaryDirectory() as t:
+            a = discord_bot.Atendedor(lambda x: "ok", usuarios={USUARIO}, charlar=falla, avisar=lambda *x: None,
+                                      archivo_dueno=Path(t) / "d.txt")
+            r = a.atender(OTRO, "pepe", False, "jarvis hola cómo estás", "sala", "Pepe")
+            self.assertEqual(len(r), 1)
+            self.assertIn("no logro pensar", r[0][1])
+            self.assertEqual(a.pendientes, {})
+            a._ultimo.clear()
+            r = a.atender(OTRO, "pepe", False, "jarvis abre chrome", "sala", "Pepe")
+            self.assertEqual(len(r), 2)                       # sí se te consulta
+            self.assertEqual(len(a.pendientes), 1)
+
+    def test_groq_salta_el_modelo_sin_terminos(self):
+        import llm_texto
+        vistos = []
+
+        class R:
+            def __init__(s, c, t="", j=None): s.status_code, s.text, s._j = c, t, j
+            def json(s): return s._j
+        def post(url, headers=None, json=None, timeout=0):
+            vistos.append(json["model"])
+            if json["model"] == "a":
+                return R(400, "requires terms acceptance")
+            return R(200, "", {"choices": [{"message": {"content": "hola"}}]})
+        from unittest import mock
+        with mock.patch.object(llm_texto.config, "GROQ_API_KEY", "k", create=True), \
+                mock.patch.object(llm_texto.config, "GROQ_MODELS", ["a", "b"], create=True), \
+                mock.patch.object(llm_texto.requests, "post", post):
+            self.assertEqual(llm_texto._consultar("groq", [], 5), "hola")
+        self.assertEqual(vistos, ["a", "b"])

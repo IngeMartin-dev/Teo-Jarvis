@@ -39,6 +39,17 @@ def energia_de(pedido: str):
         "suspender" if p.startswith(("suspend", "hibern", "duerm")) else "apagar"
 
 
+_VERBOS_ACCION = {"abre", "abrir", "cierra", "cerrar", "apaga", "apagar", "enciende", "prende", "reinicia", "envia", "envía", "manda", "llama",
+                  "crea", "instala", "ejecuta", "borra", "elimina", "pon", "reproduce", "agenda", "descarga", "escribe", "sube", "toma",
+                  "mira", "lee", "muestra", "bloquea", "cambia", "activa", "desactiva", "cancela", "dile", "avisa", "avísale", "haz"}
+
+
+def parece_accion(pedido: str) -> bool:
+    """Si el pedido empieza como una orden («abre…», «envía…»). Solo se usa cuando el modelo no responde."""
+    p = (pedido or "").split()
+    return bool(p) and p[0].lower().strip("¡!,.:;") in _VERBOS_ACCION
+
+
 _BUSCAR = re.compile(r"^\s*BUSCAR:\s*(.+)", re.S)
 _BUSQUEDAS = 2                     # máximo de búsquedas por pregunta
 _MEMORIA_S, _TURNOS = 1800, 6      # cuánto recuerda a cada persona y cuántos intercambios
@@ -243,7 +254,10 @@ class Atendedor:
                 if _BUSCAR.match(respuesta):
                     respuesta = "No logré encontrar eso en internet."
             except Exception:
-                respuesta = "PERMISO"                    # sin modelo no se decide solo: te pregunta
+                # Sin modelo no se decide solo: lo que suena a orden se te consulta; lo demás (saludos, preguntas) se contesta que falló.
+                if not parece_accion(pedido):
+                    return [(canal, "Ahora mismo no logro pensar la respuesta (los modelos de IA no responden). Inténtalo en un momento.")]
+                respuesta = "PERMISO"
             if "PERMISO" not in respuesta:
                 self.historial[autor] = [ahora, (previo + [("user", pedido), ("assistant", respuesta)])[-2 * _TURNOS:]]
                 return [(canal, respuesta)]
