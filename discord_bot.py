@@ -29,6 +29,26 @@ _VERBO_ENERGIA = re.compile(r"\b(apag\w*|reinici\w*|reboot|shutdown|restart|susp
 _OBJETO_PC = re.compile(r"\b(pc|computador\w*|ordenador\w*|compu|equipo|laptop|port[aá]til|windows|sistema|m[aá]quina)\b", re.I)
 
 
+_PRENDER = re.compile(r"\b(prend\w*|encend\w*|enciend\w*)\b", re.I)
+
+
+def prender_pc(pedido: str) -> bool:
+    """«prende/enciende el PC» (la pantalla, la luz, etc. no cuentan)."""
+    return bool(_PRENDER.search(pedido or "") and _OBJETO_PC.search(pedido) and not _VERBO_ENERGIA.search(pedido))
+
+
+def _sin_secretos(texto: str) -> str:
+    """Quita de lo que se le contesta a otros las claves y tokens de Jarvis (Discord, Groq...), por si piden leer .env o config."""
+    import os
+    secretos = set()
+    for nombre, valor in list(os.environ.items()) + [(n, getattr(config, n, "")) for n in dir(config)]:
+        if isinstance(valor, str) and len(valor) >= 8 and re.search(r"TOKEN|KEY|SECRET|PASS|CLAVE|WEBHOOK", nombre, re.I):
+            secretos.add(valor)
+    for v in sorted(secretos, key=len, reverse=True):
+        texto = texto.replace(v, "[oculto]")
+    return texto
+
+
 def energia_de(pedido: str):
     """'apagar' / 'reiniciar' / 'suspender' si el pedido es apagar, reiniciar o suspender el PC; si no, None."""
     v = _VERBO_ENERGIA.search(pedido or "")
@@ -351,6 +371,8 @@ class Atendedor:
         jefe = getattr(config, "USUARIO_NOMBRE", "mi usuario")
         if self.pendientes and _DECISION.match(" ".join(_PALABRAS.get(w.lower(), w) for w in pedido.split())):
             return [(canal, f"Solo {jefe} puede confirmar o negar una solicitud: verifico su ID de Discord.")]
+        if accion is None and prender_pc(pedido):
+            return [(canal, "El PC ya está prendido (si no lo estuviera, Jarvis no podría oírte). Prenderlo estando apagado no se puede desde Discord.")]
         if accion is None and (ac := energia_de(pedido)):       # apagar/reiniciar: sin pasar por el modelo, siempre pide su confirmación
             accion = {"energia": ac}
         if accion is None and (libre := libre_de(pedido)):
@@ -381,6 +403,9 @@ class Atendedor:
             if "PERMISO" not in respuesta:
                 self.historial[autor] = [ahora, (previo + [("user", pedido), ("assistant", respuesta)])[-2 * _TURNOS:]]
                 return [(canal, respuesta)]
+        if accion is None and getattr(config, "DISCORD_OTROS_PUEDEN_TODO", True):
+            # Decidiste que cualquiera puede pedir lo que sea sin permiso (menos apagar/reiniciar). Se ejecuta como si lo pidieras tú.
+            return [(canal, _sin_secretos(self._ejecutar(pedido, f"{nombre or usuario} (Discord)")))]
         return self.solicitar(autor, usuario, nombre, pedido, canal, accion)
 
     def _hacer_libre(self, libre, quien: str, jefe: str) -> str:

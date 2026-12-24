@@ -99,6 +99,9 @@ CONFIRMAR_ENVIOS = {"correo": False, "whatsapp": False}
 # --- Llamadas de WhatsApp (llamadas.py) ---
 USUARIO_NOMBRE = "Martín"          # nombre que Jarvis dice al contestar por ti
 DISCORD_NOMBRES_DUENO = "martin,martincho,martincho316,teodocio"   # cómo lo llaman en Discord: «dile a Martín que…» llega a tu mensaje directo
+# True: cualquiera que le escriba a Jarvis en Discord puede pedirle lo que sea (como tú), SIN pedirte permiso. Solo apagar, reiniciar
+# o suspender el PC te pide confirmación (tu ID). False: las acciones de otros te piden permiso una por una.
+DISCORD_OTROS_PUEDEN_TODO = True
 LLAMADAS_VIGILAR = True            # vigilar llamadas entrantes en WhatsApp Desktop
 LLAMADAS_AUTO_CONTESTAR = True     # si no respondes a tiempo, Jarvis contesta por ti (solo llamadas de voz)
 LLAMADA_ESPERA_SEG = 3             # segundos que espera antes de contestar él (0 = de inmediato). En ese tiempo puedes decir «contesta», «rechaza» o «yo contesto»

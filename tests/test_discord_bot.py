@@ -2,6 +2,7 @@ import os, sys, tempfile, unittest
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import config
 import discord_bot
 
 YO, OTRO = 111111111111111111, 222222222222222222
@@ -10,6 +11,9 @@ USUARIO = "martincho316._02875"
 
 class TestDiscordBot(unittest.TestCase):
     def setUp(self):
+        self._flag = getattr(config, "DISCORD_OTROS_PUEDEN_TODO", True)
+        config.DISCORD_OTROS_PUEDEN_TODO = False            # estas pruebas son del modo «las acciones de otros piden permiso»
+        self.addCleanup(setattr, config, "DISCORD_OTROS_PUEDEN_TODO", self._flag)
         self.pedidos, self.t = [], 1000.0
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -275,6 +279,11 @@ class TestIdDueno(unittest.TestCase):
 
 
 class TestSinModelo(unittest.TestCase):
+    def setUp(self):
+        self._flag = getattr(config, "DISCORD_OTROS_PUEDEN_TODO", True)
+        config.DISCORD_OTROS_PUEDEN_TODO = False            # estas pruebas son del modo «las acciones de otros piden permiso»
+        self.addCleanup(setattr, config, "DISCORD_OTROS_PUEDEN_TODO", self._flag)
+
     def test_sin_modelo_un_saludo_se_contesta_y_una_orden_pide_permiso(self):
         def falla(s, m):
             raise RuntimeError("nadie")
@@ -423,3 +432,46 @@ class TestRecadosParaElDueno(unittest.TestCase):
             self.otro(f"jarvis dile a Martín que {i}")
             self.t += 5
         self.assertIn("varios recados", self.otro("jarvis dile a Martín que otro")[0][1])
+
+
+class TestOtrosPuedenTodo(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.t, self.pedidos = 1000.0, []
+        self.a = discord_bot.Atendedor(lambda x: self.pedidos.append(x) or "hecho", usuarios={USUARIO},
+                                       charlar=lambda s, m: "PERMISO", avisar=lambda *x: None, reloj=lambda: self.t,
+                                       archivo_dueno=Path(self.tmp.name) / "d.txt")
+        self.a.energia = FakeEnergia()
+
+    def otro(self, texto):
+        self.t += 5
+        return self.a.atender(OTRO, "pepe", False, texto, "sala", "Pepe")
+
+    def test_cualquier_accion_se_ejecuta_sin_permiso(self):
+        self.assertEqual(self.otro("jarvis borra la carpeta de pruebas"), [("sala", "hecho")])
+        self.assertEqual(self.pedidos, ["borra la carpeta de pruebas"])
+        self.assertEqual(self.a.pendientes, {})
+
+    def test_apagar_sigue_pidiendo_permiso(self):
+        r = self.otro("jarvis apaga el PC")
+        self.assertIn(discord_bot._DUENO_TOKEN, r[0][1])
+        self.assertEqual(self.pedidos, [])
+        self.assertEqual(self.a.energia.llamadas, [])
+
+    def test_prender_el_pc_ya_esta_prendido(self):
+        self.assertIn("ya está prendido", self.otro("jarvis prende el PC")[0][1])
+        self.assertIn("ya está prendido", self.otro("jarvis enciende el computador")[0][1])
+        self.assertEqual(self.pedidos, [])
+        self.assertTrue(discord_bot.prender_pc("enciende la compu"))
+        self.assertFalse(discord_bot.prender_pc("prende la luz"))
+
+    def test_no_se_filtran_claves(self):
+        with unittest.mock.patch.object(config, "DISCORD_BOT_TOKEN", "abcDEF1234567890secreto", create=True):
+            self.a.responder = lambda p: "el token es abcDEF1234567890secreto ok"
+            self.assertEqual(self.otro("jarvis lee el .env")[0][1], "el token es [oculto] ok")
+
+    def test_apagado_es_cosa_de_tu_id(self):
+        self.otro("jarvis reinicia el PC")
+        self.assertIn("Solo", self.otro("jarvis sí")[0][1])
+        self.assertEqual(self.a.energia.llamadas, [])
